@@ -1,0 +1,15 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.env.*
+
+# Next.js
+frontend/node_modules/
+frontend/.next/
+
+# Editors
+.vscode/
