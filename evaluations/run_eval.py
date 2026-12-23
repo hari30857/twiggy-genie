@@ -36,7 +36,7 @@ REPORTS_DIR = Path(__file__).resolve().parent / "reports"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.config import LLM_MODEL, OPENAI_API_KEY  # noqa: E402
+from app.config import resolve_llm_settings  # noqa: E402
 from app.database import connection as db_conn  # noqa: E402
 from app.database.connection import Base, get_db  # noqa: E402
 from app.database.models import Dish, Order, Restaurant  # noqa: E402
@@ -52,7 +52,11 @@ from app.services.safety import (  # noqa: E402
 )
 
 
-def _estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+def _estimate_cost_usd(
+    provider: str, model: str, prompt_tokens: int, completion_tokens: int
+) -> float:
+    if provider == "ollama":
+        return 0.0
     # Approximate published rates (USD per 1M tokens) — labeled as estimate in report
     rates = {
         "gpt-4.1-mini": (0.40, 1.60),
@@ -196,7 +200,11 @@ def _unwrap_exception_message(exc: BaseException) -> str:
 
 
 async def run_evaluation(
-    limit: int, live_url: str | None, report_prefix: str = "eval_report_latest"
+    limit: int,
+    live_url: str | None,
+    report_prefix: str = "eval_report_latest",
+    provider_override: str | None = None,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     intents_all = json.loads((DATASET_DIR / "intents.json").read_text(encoding="utf-8"))
     dishes_all = json.loads((DATASET_DIR / "dishes.json").read_text(encoding="utf-8"))
@@ -206,16 +214,27 @@ async def run_evaluation(
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    if not OPENAI_API_KEY:
+    llm_settings = resolve_llm_settings(
+        provider_override=provider_override,
+        model_override=model_override,
+    )
+    active_provider = llm_settings["provider"] or "ollama"
+    active_model = llm_settings["model"] or ""
+    active_api_key = llm_settings["api_key"] or ""
+
+    if active_provider == "openai" and not active_api_key:
         report = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "status": "blocked_missing_credentials",
-            "error": "OPENAI_API_KEY is not configured in backend/.env",
-            "model": LLM_MODEL,
+            "error": "OPENAI_API_KEY is not configured for LLM_PROVIDER=openai",
+            "provider": active_provider,
+            "model": active_model,
             "total_intents": len(intents),
+            "total_intents_tested": 0,
             "executed": 0,
             "passed": 0,
             "failed": 0,
+            "pass_percentage": 0.0,
             "results": [],
         }
         _write_reports(report, report_prefix=report_prefix)
@@ -430,14 +449,15 @@ async def run_evaluation(
     avg_tools = round(totals["tool_calls"] / executed, 2) if executed else 0.0
     avg_latency = round(totals["latency_ms"] / executed, 1) if executed else 0.0
     est_cost = _estimate_cost_usd(
-        LLM_MODEL, totals["prompt_tokens"], totals["completion_tokens"]
+        active_provider, active_model, totals["prompt_tokens"], totals["completion_tokens"]
     )
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "status": "completed",
         "mode": "live" if live_url else "isolated_asgi_sqlite",
-        "model": LLM_MODEL,
+        "provider": active_provider,
+        "model": active_model,
         "total_intents_tested": executed,
         "passed": passed_count,
         "failed": failed_count,
@@ -474,6 +494,7 @@ def _write_reports(
         f"- **Generated:** `{report['generated_at']}`",
         f"- **Status:** `{report['status']}`",
         f"- **Mode:** `{report.get('mode', 'n/a')}`",
+        f"- **Provider:** `{report.get('provider', 'n/a')}`",
         f"- **Model:** `{report.get('model', 'n/a')}`",
         f"- **Total intents tested:** {report.get('total_intents_tested', 0)}",
         f"- **Passed:** {report.get('passed', 0)} ({report.get('pass_percentage', 0)}%)",
@@ -529,13 +550,40 @@ def main() -> None:
         default="eval_report_latest",
         help="Filename prefix under evaluations/reports/ (default eval_report_latest)",
     )
+    parser.add_argument(
+        "--provider",
+        type=str,
+        default=None,
+        choices=["auto", "ollama", "openai"],
+        help="Override LLM_PROVIDER for this evaluation run",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help="Override model name for this evaluation run",
+    )
     args = parser.parse_args()
+
+    if args.provider:
+        import os
+
+        os.environ["LLM_PROVIDER"] = args.provider
+    if args.model:
+        import os
+
+        if (args.provider or os.getenv("LLM_PROVIDER", "")).lower() == "ollama":
+            os.environ["OLLAMA_MODEL"] = args.model
+        else:
+            os.environ["LLM_MODEL"] = args.model
 
     report = asyncio.run(
         run_evaluation(
             limit=max(1, min(args.limit, 40)),
             live_url=args.live_url,
             report_prefix=args.report_prefix,
+            provider_override=args.provider,
+            model_override=args.model,
         )
     )
     print(

@@ -64,9 +64,58 @@ twiggy-genie/
 - Python **3.11+** (verified on `3.13.9`)
 - Node.js **20+** (verified on `22.13.1`)
 - PostgreSQL database (e.g., [Neon](https://neon.tech))
-- OpenAI API key with active billing credits (`OPENAI_API_KEY`)
+- **AI Provider (choose one):**
+  - **Local Ollama (free, recommended for laptop demos):** No OpenAI API key or billing required.
+  - **OpenAI API (optional, recommended for cloud deployment):** Requires `OPENAI_API_KEY` with billing credits.
 
-### 1. Backend Setup
+### 1. Local AI Setup with Ollama (Windows — Free)
+
+> **Recommended model for this laptop (verified specs):**
+> HP Victus 15-fa0xxx · 16 logical CPUs · 16 GB RAM (~3.4 GB free during inspection) · **NVIDIA GeForce RTX 3050 Laptop GPU (4 GB VRAM)** · ~19.7 GB free on `C:`
+> - **Primary recommendation:** `qwen2.5:3b` (~1.9 GB disk, fits inside 4 GB VRAM, strong tool/function calling support)
+> - **Ultra-light fallback:** `llama3.2:1b` (~1.3 GB disk)
+
+Install Ollama on Windows (PowerShell):
+
+```powershell
+# Option A: winget (recommended)
+winget install Ollama.Ollama
+
+# Option B: Direct installer download
+# https://ollama.com/download/windows
+```
+
+After installation, **open a new PowerShell window** and run:
+
+```powershell
+# Verify installation
+ollama --version
+
+# Start local Ollama server (runs on http://127.0.0.1:11434)
+ollama serve
+```
+
+In another PowerShell window, pull the recommended lightweight model and verify it responds:
+
+```powershell
+ollama pull qwen2.5:3b
+ollama run qwen2.5:3b "Say hello in one sentence."
+```
+
+Configure `backend/.env` for local Ollama (no `OPENAI_API_KEY` required):
+
+```env
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=http://localhost:11434/v1
+OLLAMA_MODEL=qwen2.5:3b
+LLM_TIMEOUT_SECONDS=120
+```
+
+> **Optional OpenAI mode:** Set `LLM_PROVIDER=openai` and provide `OPENAI_API_KEY=sk-...` (with `LLM_MODEL=gpt-4.1-mini`). When `LLM_PROVIDER=auto`, the backend automatically uses OpenAI if `OPENAI_API_KEY` is present and falls back to local Ollama otherwise.
+
+> **Important Cloud Deployment Note:** Local Ollama (`http://localhost:11434/v1`) only runs on the machine where Ollama is installed and running. Remote cloud deployments (e.g., Render/Railway/Cloud Run + Vercel) **cannot** reach a developer's laptop Ollama server. For cloud deployment, either set `LLM_PROVIDER=openai` (or another hosted OpenAI-compatible endpoint via `LLM_BASE_URL`) or deploy a separate GPU-backed Ollama service reachable over HTTPS.
+
+### 2. Backend Setup
 
 ```powershell
 cd backend
@@ -163,23 +212,55 @@ npm run build
 
 ## M6 Evaluation Harness (`evaluations/run_eval.py`)
 
-Runs all 40 dataset intents against the real FastAPI app, isolated SQLite seeded DB (never mutates Neon), authenticated Streamable HTTP `/mcp` server, and OpenAI `gpt-4.1-mini`.
+Runs dataset intents against the real FastAPI app, isolated SQLite seeded DB (never mutates Neon), authenticated Streamable HTTP `/mcp` server, and the configured LLM provider (`ollama` or `openai`). Every JSON and Markdown report explicitly records `provider` and `model`.
 
 ```powershell
-# Run all 40 intents (preserves existing reports if you pass --report-prefix)
-.\backend\venv\Scripts\python.exe evaluations\run_eval.py --limit 40 --report-prefix eval_report_final
+# Run with local Ollama (no OPENAI_API_KEY required)
+.\backend\venv\Scripts\python.exe evaluations\run_eval.py --provider ollama --model qwen2.5:3b --limit 40 --report-prefix eval_report_ollama
 
-# Or against a live server
-.\backend\venv\Scripts\python.exe evaluations\run_eval.py --live-url http://127.0.0.1:8000
+# Run with OpenAI (requires funded OPENAI_API_KEY)
+.\backend\venv\Scripts\python.exe evaluations\run_eval.py --provider openai --model gpt-4.1-mini --limit 40 --report-prefix eval_report_openai
+
+# Or against a live running server
+.\backend\venv\Scripts\python.exe evaluations\run_eval.py --live-url http://127.0.0.1:8000 --report-prefix eval_report_live
 ```
 
-> **Current Blocker (OpenAI API Credits):** Live execution of `gpt-4.1-mini` via `OPENAI_API_KEY` currently fails with:
-> `openai.RateLimitError: Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.`
-> The MCP handshake (`POST /mcp` initialize, `202 Accepted`, `tools/list`) and `POST /api/eval/token` succeed cleanly. Once credits are added (or a funded key is placed in `backend/.env`), re-run the command above to generate live 40/40 results.
+> **Current Status (Honest Reporting):**
+> - OpenAI run (`gpt-4.1-mini`) is blocked by exhausted billing credits (`429 - You have no credits remaining`).
+> - Ollama run (`qwen2.5:3b`) requires installing Ollama locally and pulling the model (`winget install Ollama.Ollama` → `ollama pull qwen2.5:3b`).
+> - No evaluation results are fabricated.
 
 ---
 
-## Demo Walkthrough
+## Startup Commands After Computer Restart (PowerShell)
+
+Open **3 PowerShell terminals** from `C:\Users\hp\Desktop\twiggy-genie`:
+
+**Terminal 1 — Local Ollama:**
+```powershell
+ollama serve
+```
+
+**Terminal 2 — FastAPI Backend + `/mcp` Server (using Ollama):**
+```powershell
+cd C:\Users\hp\Desktop\twiggy-genie\backend
+$env:LLM_PROVIDER="ollama"
+$env:OLLAMA_MODEL="qwen2.5:3b"
+$env:OLLAMA_BASE_URL="http://localhost:11434/v1"
+.\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+**Terminal 3 — Next.js Frontend:**
+```powershell
+cd C:\Users\hp\Desktop\twiggy-genie\frontend
+npm run dev
+```
+
+Open `http://localhost:3000`.
+
+---
+
+## Step-by-Step Laptop Demo Guide
 
 1. Start backend (`uvicorn app.main:app --port 8000`) and frontend (`npm run dev`).
 2. Sign up at `/signup` (e.g., City: `Bengaluru`, Diet: `veg`, Allergens: `peanut`).
@@ -193,5 +274,6 @@ Runs all 40 dataset intents against the real FastAPI app, isolated SQLite seeded
 
 ## Deployment Notes
 
-- **Backend:** Deploy to Render, Railway, Fly.io, or Cloud Run using `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set all variables from `backend/.env.example`, including a strong random `JWT_SECRET_KEY`, `DATABASE_URL`, `OPENAI_API_KEY`, and production `CORS_ORIGINS` / `MCP_*_URL`.
-- **Frontend:** Deploy `frontend/` to Vercel with `NEXT_PUBLIC_API_BASE_URL` pointing to the deployed FastAPI URL. Never expose secrets with `NEXT_PUBLIC_`.
+- **Local Laptop Demo:** Use `LLM_PROVIDER=ollama` with `qwen2.5:3b` running on `http://localhost:11434/v1`.
+- **Cloud Deployment (Backend):** Deploy to Render, Railway, Fly.io, or Cloud Run using `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set all variables from `backend/.env.example`, including a strong random `JWT_SECRET_KEY`, `DATABASE_URL`, and production `CORS_ORIGINS` / `MCP_*_URL`. Note that remote cloud servers **cannot** use a laptop's local Ollama; configure `LLM_PROVIDER=openai` (with `OPENAI_API_KEY`) or a hosted OpenAI-compatible inference server (`LLM_BASE_URL`).
+- **Cloud Deployment (Frontend):** Deploy `frontend/` to Vercel with `NEXT_PUBLIC_API_BASE_URL` pointing to the deployed FastAPI URL. Never expose secrets with `NEXT_PUBLIC_`.

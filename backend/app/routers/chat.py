@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from openai import APIError, RateLimitError
+from openai import APIConnectionError, APIError, RateLimitError
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -33,6 +33,15 @@ async def send_chat_message(
             user_token=credentials.credentials,
             user_message=data.message.strip(),
             session_id=data.session_id,
+        )
+    except APIConnectionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Could not reach the configured LLM provider. If using local Ollama, "
+                "ensure Ollama is installed and running (`ollama serve`). "
+                f"Details: {exc.message}"
+            ),
         )
     except RateLimitError as exc:
         raise HTTPException(

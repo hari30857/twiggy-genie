@@ -30,10 +30,72 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(
     os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440")
 )
 
-# LLM configuration: OPENAI_API_KEY is primary; LLM_API_KEY is an optional alias.
+# LLM provider configuration: "auto" | "ollama" | "openai"
+# - "ollama": local Ollama OpenAI-compatible endpoint (no OPENAI_API_KEY required)
+# - "openai": OpenAI API (requires OPENAI_API_KEY)
+# - "auto": uses OpenAI when OPENAI_API_KEY is set, otherwise defaults to Ollama
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "auto").strip().lower()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY") or ""
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4.1-mini")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL") or None
+
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").strip()
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip()
+OLLAMA_API_KEY = os.getenv("OLLAMA_API_KEY", "ollama").strip() or "ollama"
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
+
+
+def resolve_llm_settings(
+    provider_override: str | None = None,
+    model_override: str | None = None,
+) -> dict[str, str | None]:
+    """Resolve active LLM provider, base URL, model, and API key dynamically."""
+    raw_provider = (
+        provider_override
+        if provider_override is not None
+        else os.getenv("LLM_PROVIDER", LLM_PROVIDER)
+    )
+    requested = (raw_provider or "auto").strip().lower()
+
+    openai_key = (
+        os.getenv("OPENAI_API_KEY")
+        or os.getenv("LLM_API_KEY")
+        or ""
+    ).strip()
+
+    if requested == "auto":
+        provider = "openai" if openai_key else "ollama"
+    elif requested in ("ollama", "openai"):
+        provider = requested
+    else:
+        raise ValueError(
+            f"Unsupported LLM_PROVIDER '{requested}'. Use 'ollama', 'openai', or 'auto'."
+        )
+
+    if provider == "ollama":
+        base_url = (os.getenv("OLLAMA_BASE_URL", OLLAMA_BASE_URL) or "").strip()
+        if base_url and not base_url.rstrip("/").endswith("/v1"):
+            base_url = f"{base_url.rstrip('/')}/v1"
+        model = (
+            model_override
+            or os.getenv("OLLAMA_MODEL", OLLAMA_MODEL)
+            or "qwen2.5:3b"
+        ).strip()
+        api_key = (os.getenv("OLLAMA_API_KEY", OLLAMA_API_KEY) or "ollama").strip()
+        return {
+            "provider": "ollama",
+            "base_url": base_url or "http://localhost:11434/v1",
+            "model": model,
+            "api_key": api_key,
+        }
+
+    # OpenAI provider (optional)
+    return {
+        "provider": "openai",
+        "base_url": os.getenv("LLM_BASE_URL") or None,
+        "model": (model_override or os.getenv("LLM_MODEL", LLM_MODEL) or "gpt-4.1-mini").strip(),
+        "api_key": openai_key,
+    }
 
 # CORS configuration (comma-separated list of allowed origins)
 _raw_origins = os.getenv(

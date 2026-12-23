@@ -11,11 +11,10 @@ from openai import AsyncOpenAI
 from sqlalchemy.orm import Session
 
 from app.config import (
-    LLM_BASE_URL,
-    LLM_MODEL,
+    LLM_TIMEOUT_SECONDS,
     MCP_SERVER_URL,
-    OPENAI_API_KEY,
     ORDER_HIGH_VALUE_THRESHOLD,
+    resolve_llm_settings,
 )
 from app.database.models import ChatMessage, UserProfile
 from app.services.cart_service import view_cart
@@ -228,9 +227,16 @@ async def run_agent_turn(
     mcp_url: str | None = None,
 ) -> dict[str, Any]:
     """Execute one multi-turn Genie AI agent turn over the real authenticated /mcp endpoint."""
-    if not OPENAI_API_KEY:
+    llm_settings = resolve_llm_settings()
+    active_provider = llm_settings["provider"] or "ollama"
+    active_model = llm_settings["model"] or ""
+    active_base_url = llm_settings["base_url"]
+    active_api_key = llm_settings["api_key"] or ""
+
+    if active_provider == "openai" and not active_api_key:
         raise RuntimeError(
-            "OPENAI_API_KEY is not configured. Set OPENAI_API_KEY in backend/.env and restart the server."
+            "OPENAI_API_KEY is not configured for LLM_PROVIDER=openai. "
+            "Set OPENAI_API_KEY in backend/.env or switch to LLM_PROVIDER=ollama."
         )
 
     profile = db.get(UserProfile, user_id)
@@ -295,9 +301,12 @@ async def run_agent_turn(
             new_pending_state["stage"] = "ready_to_place_high_value"
             new_pending_state["second_confirm_received"] = True
 
-    openai_kwargs: dict[str, Any] = {"api_key": OPENAI_API_KEY}
-    if LLM_BASE_URL:
-        openai_kwargs["base_url"] = LLM_BASE_URL
+    openai_kwargs: dict[str, Any] = {
+        "api_key": active_api_key,
+        "timeout": LLM_TIMEOUT_SECONDS,
+    }
+    if active_base_url:
+        openai_kwargs["base_url"] = active_base_url
     llm_client = AsyncOpenAI(**openai_kwargs)
 
     target_mcp_url = mcp_url or MCP_SERVER_URL
@@ -318,7 +327,7 @@ async def run_agent_turn(
 
                 for _ in range(MAX_TOOL_ITERATIONS):
                     completion = await llm_client.chat.completions.create(
-                        model=LLM_MODEL,
+                        model=active_model,
                         messages=messages,
                         tools=openai_tools,
                         tool_choice="auto",
@@ -538,7 +547,8 @@ async def run_agent_turn(
         "pending_confirmation": new_pending_state if new_pending_state else None,
         "order_placed": order_placed_this_turn,
         "high_value_prompted": high_value_prompted_this_turn,
-        "model": LLM_MODEL,
+        "provider": active_provider,
+        "model": active_model,
         "usage": usage_totals,
     }
 
@@ -562,6 +572,7 @@ async def run_agent_turn(
         "cart": current_cart,
         "pending_confirmation": new_pending_state if new_pending_state else None,
         "order_placed": order_placed_this_turn,
-        "model": LLM_MODEL,
+        "provider": active_provider,
+        "model": active_model,
         "usage": usage_totals,
     }
