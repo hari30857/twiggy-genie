@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import CORS_ORIGINS
 from app.mcp.server import mcp
-from app.routers import auth, evaluation, profile
+from app.routers import auth, cart, evaluation, orders, profile, restaurants
 
 
 @asynccontextmanager
@@ -33,6 +33,9 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(evaluation.router)
 app.include_router(profile.router)
+app.include_router(restaurants.router)
+app.include_router(cart.router)
+app.include_router(orders.router)
 
 
 @app.get("/")
