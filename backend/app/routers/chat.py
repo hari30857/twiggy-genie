@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from openai import APIError, RateLimitError
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -32,6 +33,16 @@ async def send_chat_message(
             user_token=credentials.credentials,
             user_message=data.message.strip(),
             session_id=data.session_id,
+        )
+    except RateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"LLM provider rate/quota limit reached: {exc.message}",
+        )
+    except APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"LLM provider error: {exc.message}",
         )
     except RuntimeError as exc:
         raise HTTPException(

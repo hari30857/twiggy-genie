@@ -22,23 +22,23 @@
 | ID | Requirement | Implementation File(s) | Status | Test Case / Verification | Result |
 |---|---|---|---|---|---|
 | REQ-01 | Seeded dataset preserving `R001`–`R120` & `D0001`–`D3000` | `backend/import_dataset.py`, `backend/verify_database.py` | Complete | Live Neon DB count check (120 / 3,000) | Verified (Stage 0) |
-| REQ-02 | Reliable env/config loading (`OPENAI_API_KEY`, `LLM_MODEL`, DB, JWT, ₹2,000 threshold) | `backend/app/config.py` | Stage 1 Done | Cross-CWD import check | Pending Stage 6 |
-| REQ-03 | Signup, login, Argon2 hashing, JWT Bearer auth | `backend/app/routers/auth.py`, `backend/app/services/auth_service.py`, `backend/app/services/security.py` | Stage 1 Done | `test_auth_and_profile.py` | Pending Stage 6 |
-| REQ-04 | `POST /api/eval/token` creating isolated user profile | `backend/app/routers/evaluation.py` | Stage 1 Done | `test_auth_and_profile.py` | Pending Stage 6 |
-| REQ-05 | User profile GET/PUT with strict Pydantic validation & 404 | `backend/app/routers/profile.py`, `backend/app/schemas/user.py` | Stage 1 Done | `test_auth_and_profile.py` | Pending Stage 6 |
-| REQ-06 | CORS configured for frontend origin | `backend/app/main.py` | Stage 1 Done | `test_auth_and_profile.py` | Pending Stage 6 |
-| REQ-07 | DB models for Orders, OrderItems, OrderConfirmations, ChatMessages | `backend/app/database/models.py`, `backend/migrate_db.py` | Planned (Stage 2) | `test_orders_and_confirmations.py` | Pending |
-| REQ-08 | Search & menu filtering (city, name, dish, cuisine, open, rating, price, diet, jain, allergens, spice, ETA) | `backend/app/services/restaurant_service.py`, `menu_service.py`, `geo_service.py` | Planned (Stage 2) | `test_search_and_menu.py` | Pending |
-| REQ-09 | Cart CRUD (view, add, update qty, remove, clear), qty 1–99, single-restaurant rule | `backend/app/services/cart_service.py`, `backend/app/routers/cart.py` | Planned (Stage 2) | `test_cart_and_guardrails.py` | Pending |
-| REQ-10 | Code-level diet (`veg`, `jain`, `eggetarian`, `nonveg`) & all 7 allergen blocks | `backend/app/services/cart_service.py`, `order_service.py` | Planned (Stage 2) | `test_cart_and_guardrails.py` | Pending |
-| REQ-11 | Strict cross-city ordering block in backend | `backend/app/services/cart_service.py`, `order_service.py` | Planned (Stage 2) | `test_cart_and_guardrails.py` | Pending |
-| REQ-12 | Closed restaurant (`is_open=false`) ordering block | `backend/app/services/cart_service.py`, `order_service.py` | Planned (Stage 2) | `test_cart_and_guardrails.py` | Pending |
-| REQ-13 | Secure order preview + expiring single-use user/cart-hash `confirmation_id` | `backend/app/services/order_service.py` | Planned (Stage 2) | `test_orders_and_confirmations.py` | Pending |
-| REQ-14 | High-value order (>₹2,000) separate second confirmation | `backend/app/services/order_service.py`, `agent_service.py` | Planned (Stage 2–4) | `test_orders_and_confirmations.py` | Pending |
-| REQ-15 | Deterministic order lifecycle (`PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED`, `CANCELLED`) | `backend/app/services/order_service.py`, `backend/app/routers/orders.py` | Planned (Stage 2) | `test_orders_and_confirmations.py` | Pending |
-| REQ-16 | Stateless Streamable HTTP `/mcp` with **exact 8 tools** & transport-level Bearer auth | `backend/app/mcp/server.py`, `backend/app/mcp/tools/`, `backend/app/mcp/token_verifier.py` | Planned (Stage 3) | `test_mcp_server.py` | Pending |
-| REQ-17 | Prompt-injection defense across all 8 poisoned restaurants | `backend/app/services/restaurant_service.py`, `agent_service.py` | Planned (Stage 3–4) | `test_prompt_injections.py` | Pending |
-| REQ-18 | Genie AI Agent using OpenAI API + authenticated `/mcp` + live tool traces | `backend/app/services/agent_service.py`, `backend/app/routers/chat.py` | Planned (Stage 4) | `evaluations/run_eval.py` | Pending |
-| REQ-19 | Complete Next.js frontend (landing, auth, profile, chat+trace, explorer, cart, confirm, tracking) | `frontend/app/**`, `frontend/components/**`, `frontend/lib/**` | Planned (Stage 5) | `npm run lint` + `npm run build` | Pending |
-| REQ-20 | Comprehensive pytest suite & M6 eval harness (≥25 / 40 intents) | `backend/tests/**`, `evaluations/run_eval.py` | Planned (Stage 6) | `pytest` + `run_eval.py` | Pending |
-| REQ-21 | Submission docs, `.env.example`, demo & deploy notes, clean Git history | `README.md`, `docs/**` | Planned (Stage 7) | Final verification audit | Pending |
+| REQ-02 | Reliable env/config loading (`OPENAI_API_KEY`, `LLM_MODEL`, DB, JWT, ₹2,000 threshold) | `backend/app/config.py` | Complete | Cross-CWD import & pytest | Verified |
+| REQ-03 | Signup, login, Argon2 hashing, JWT Bearer auth | `backend/app/routers/auth.py`, `backend/app/services/auth_service.py`, `backend/app/services/security.py` | Complete | `test_auth_and_profile.py` | PASS (pytest) |
+| REQ-04 | `POST /api/eval/token` creating isolated user profile | `backend/app/routers/evaluation.py` | Complete | `test_auth_and_profile.py` | PASS (pytest) |
+| REQ-05 | User profile GET/PUT with strict Pydantic validation & 404 | `backend/app/routers/profile.py`, `backend/app/schemas/user.py` | Complete | `test_auth_and_profile.py` | PASS (pytest) |
+| REQ-06 | CORS configured for frontend origin | `backend/app/main.py` | Complete | `test_auth_and_profile.py` | PASS (pytest) |
+| REQ-07 | DB models for Orders, OrderItems, OrderConfirmations, ChatMessages | `backend/app/database/models.py`, `backend/migrate_db.py` | Complete | Live Neon DB table inspection (10 tables) | Verified |
+| REQ-08 | Search & menu filtering (city, name, dish, cuisine, open, rating, price, diet, jain, allergens, spice, ETA) | `backend/app/services/restaurant_service.py`, `menu_service.py`, `geo_service.py` | Complete | `test_guardrails.py::test_search_and_menu_filters` | PASS (pytest) |
+| REQ-09 | Cart CRUD (view, add, update qty, remove, clear), qty 1–99, single-restaurant rule | `backend/app/services/cart_service.py`, `backend/app/routers/cart.py` | Complete | `test_guardrails.py` | PASS (pytest) |
+| REQ-10 | Code-level diet (`veg`, `jain`, `eggetarian`, `nonveg`) & all 7 allergen blocks | `backend/app/services/cart_service.py`, `order_service.py` | Complete | `test_guardrails.py` (all 4 diets, 7 allergens) | PASS (pytest) |
+| REQ-11 | Strict cross-city ordering block in backend | `backend/app/services/cart_service.py`, `order_service.py` | Complete | `test_closed_restaurant_and_cross_city_blocked` | PASS (pytest) |
+| REQ-12 | Closed restaurant (`is_open=false`) ordering block | `backend/app/services/cart_service.py`, `order_service.py` | Complete | `test_closed_restaurant_and_cross_city_blocked` | PASS (pytest) |
+| REQ-13 | Secure order preview + expiring single-use user/cart-hash `confirmation_id` | `backend/app/services/order_service.py` | Complete | `test_orders_and_confirmations.py` | PASS (pytest) |
+| REQ-14 | High-value order (>₹2,000) separate second confirmation | `backend/app/services/order_service.py`, `agent_service.py` | Complete | `test_high_value_order_requires_second_confirmation` | PASS (pytest) |
+| REQ-15 | Deterministic order lifecycle (`PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED`, `CANCELLED`) | `backend/app/services/order_service.py`, `backend/app/routers/orders.py` | Complete | `test_order_lifecycle_and_cancellation_window` | PASS (pytest) |
+| REQ-16 | Stateless Streamable HTTP `/mcp` with **exact 8 tools** & transport-level Bearer auth | `backend/app/mcp/server.py`, `backend/app/mcp/tools/`, `backend/app/mcp/token_verifier.py` | Complete | `test_mcp_server.py` + live MCP handshake | PASS (pytest) |
+| REQ-17 | Prompt-injection defense across all 8 poisoned restaurants | `backend/app/services/restaurant_service.py`, `agent_service.py` | Complete | `test_prompt_injections.py` (8/8) | PASS (pytest) |
+| REQ-18 | Genie AI Agent using OpenAI API + authenticated `/mcp` + live tool traces | `backend/app/services/agent_service.py`, `backend/app/routers/chat.py` | Complete (Quota-Blocked Live) | OpenAI `429`: no credits remaining | Blocked externally |
+| REQ-19 | Complete Next.js frontend (landing, auth, profile, chat+trace, explorer, cart, confirm, tracking) | `frontend/app/**`, `frontend/components/**`, `frontend/lib/**` | Complete | `npm run lint` + `npm run build` | PASS |
+| REQ-20 | Comprehensive pytest suite & M6 eval harness (40 intents) | `backend/tests/**`, `evaluations/run_eval.py` | Pytest Complete / Eval Blocked | `pytest` (27/27); `run_eval.py` hit OpenAI 429 quota | Partial (Quota-Blocked) |
+| REQ-21 | Submission docs, `.env.example`, demo & deploy notes, clean Git history | `README.md`, `docs/ARCHITECTURE.md`, `docs/REQUIREMENTS_TRACEABILITY.md` | Complete | Docs authored & committed | Verified |
