@@ -1,10 +1,11 @@
-
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import auth, evaluation, profile
+from app.config import CORS_ORIGINS
 from app.mcp.server import mcp
+from app.routers import auth, evaluation, profile
 
 
 @asynccontextmanager
@@ -15,22 +16,28 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Twiggy Genie API",
-    description="AI-powered food ordering platform",
+    description="AI-powered food ordering platform with authenticated MCP server",
     version="1.0.0",
     lifespan=lifespan,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-# Existing API routes
+# API routes
 app.include_router(auth.router)
 app.include_router(evaluation.router)
 app.include_router(profile.router)
 
 
-# Health check
 @app.get("/")
 def home():
-    return {"message": "Twiggy Genie API is running"}
+    return {"message": "Twiggy Genie API is running", "mcp_endpoint": "/mcp"}
 
 
 @app.get("/health")
@@ -38,7 +45,7 @@ def health():
     return {"status": "healthy"}
 
 
-# MCP endpoint
+# MCP Streamable HTTP endpoint (stateless JSON mode at /mcp)
 app.mount(
     "/",
     mcp.streamable_http_app(

@@ -1,15 +1,43 @@
 # Python
 venv/
+.venv/
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+*.egg-info/
 
-# Secrets
+# Secrets & Environment
 .env
 .env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+*.pem
+*.key
 
-# Next.js
+# Databases & local files
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Next.js / Node
 frontend/node_modules/
 frontend/.next/
+frontend/out/
+node_modules/
 
-# Editors
+# Temporary / Eval temp artifacts
+*.tmp
+evaluations/reports/*.tmp
+
+# Editors & OS
 .vscode/
+.idea/
+.DS_Store
+Thumbs.db

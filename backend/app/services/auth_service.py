@@ -1,20 +1,16 @@
-
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from pwdlib import PasswordHash
 
-from app.config import DATABASE_URL
-import os
+from app.config import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    JWT_ALGORITHM,
+    JWT_SECRET_KEY,
+)
 
 password_hash = PasswordHash.recommended()
-
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-TOKEN_EXPIRE_MINUTES = int(
-    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440")
-)
 
 
 def hash_password(password: str) -> str:
@@ -26,19 +22,20 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 def create_access_token(user_id: str) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(
-        minutes=TOKEN_EXPIRE_MINUTES
-    )
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
     payload = {
-        "sub": user_id,
-        "exp": expires
+        "sub": str(user_id),
+        "iat": int(now.timestamp()),
+        "exp": int(expires.timestamp()),
+        "jti": str(uuid.uuid4()),
     }
 
     return jwt.encode(
         payload,
         JWT_SECRET_KEY,
-        algorithm=JWT_ALGORITHM
+        algorithm=JWT_ALGORITHM,
     )
 
 
@@ -46,5 +43,5 @@ def decode_access_token(token: str) -> dict:
     return jwt.decode(
         token,
         JWT_SECRET_KEY,
-        algorithms=[JWT_ALGORITHM]
+        algorithms=[JWT_ALGORITHM],
     )
