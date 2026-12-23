@@ -273,8 +273,24 @@ async def run_agent_turn(
     db.commit()
 
     # Build OpenAI message history
+    system_prompt = _build_system_prompt(profile)
+    if prior_pending and prior_pending.get("confirmation_id"):
+        hv_flag = bool(prior_pending.get("requires_high_value_confirm"))
+        system_prompt += (
+            "\n\n### Active Pending Order Preview (Server-Verified)\n"
+            f"- confirmation_id: `{prior_pending['confirmation_id']}`\n"
+            f"- total_amount: ₹{prior_pending.get('total_amount')}\n"
+            f"- requires_high_value_confirm: {hv_flag}\n"
+            f"- stage: `{prior_pending.get('stage')}`\n"
+            "- If the user is explicitly confirming this preview, do NOT call "
+            "`preview_order` again. Call `place_order` with this exact "
+            "`confirmation_id` (and `confirm_high_value=true` only after a second "
+            "explicit confirmation for orders above ₹"
+            f"{ORDER_HIGH_VALUE_THRESHOLD}).\n"
+        )
+
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": _build_system_prompt(profile)}
+        {"role": "system", "content": system_prompt}
     ]
     for row in history_rows[-MAX_HISTORY_MESSAGES:]:
         if row.role in ("user", "assistant"):
@@ -325,12 +341,38 @@ async def run_agent_turn(
                 tools_resp = await mcp_session.list_tools()
                 openai_tools = _convert_mcp_tools_to_openai(tools_resp.tools)
 
-                for _ in range(MAX_TOOL_ITERATIONS):
+                for iter_idx in range(MAX_TOOL_ITERATIONS):
+                    # When the server-side state machine has ALREADY verified an explicit
+                    # user confirmation for a pending preview (1st for <=₹2000, 2nd for >₹2000),
+                    # force the first tool call to place_order so small local models like
+                    # qwen2.5:3b cannot accidentally re-preview or skip the tool call.
+                    step_tools = openai_tools
+                    step_tool_choice: Any = "auto"
+                    if (
+                        iter_idx == 0
+                        and user_explicit_yes
+                        and prior_pending
+                        and prior_pending.get("confirmation_id")
+                        and not order_placed_this_turn
+                        and new_pending_state.get("stage")
+                        in ("ready_to_place", "ready_to_place_high_value")
+                    ):
+                        # Restrict tools to place_order on this verified confirmation turn
+                        # so models (including local Ollama) cannot loop on preview_order.
+                        only_place = [
+                            t
+                            for t in openai_tools
+                            if t.get("function", {}).get("name") == "place_order"
+                        ]
+                        if only_place:
+                            step_tools = only_place
+                            step_tool_choice = "required"
+
                     completion = await llm_client.chat.completions.create(
                         model=active_model,
                         messages=messages,
-                        tools=openai_tools,
-                        tool_choice="auto",
+                        tools=step_tools,
+                        tool_choice=step_tool_choice,
                         temperature=0.2,
                     )
                     if completion.usage:
@@ -388,14 +430,40 @@ async def run_agent_turn(
                         blocked_payload: dict[str, Any] | None = None
 
                         if tool_name == "preview_order":
-                            # Never accept an injected delivery address not typed by the user
-                            safe_addr = _delivery_address_from_user_only(
-                                raw_args.get("delivery_address"),
-                                profile,
-                                all_user_texts,
-                            )
-                            raw_args["delivery_address"] = safe_addr
-                            sanitized_args = _sanitize_args(raw_args)
+                            # If user already explicitly confirmed a server-verified preview,
+                            # guide smaller models (e.g. Ollama qwen2.5:3b) to call place_order
+                            # instead of redundantly regenerating a new preview.
+                            if (
+                                user_explicit_yes
+                                and prior_pending
+                                and prior_pending.get("confirmation_id")
+                                and new_pending_state.get("stage")
+                                in ("ready_to_place", "ready_to_place_high_value")
+                            ):
+                                blocked_payload = {
+                                    "success": False,
+                                    "blocked_by_agent_guard": True,
+                                    "error": (
+                                        "An active order preview already exists and the user has "
+                                        f"explicitly confirmed it. Do NOT call preview_order again. "
+                                        f"Call place_order with confirmation_id='{prior_pending['confirmation_id']}'"
+                                        + (
+                                            " and confirm_high_value=true."
+                                            if new_pending_state.get("stage")
+                                            == "ready_to_place_high_value"
+                                            else "."
+                                        )
+                                    ),
+                                }
+                            else:
+                                # Never accept an injected delivery address not typed by the user
+                                safe_addr = _delivery_address_from_user_only(
+                                    raw_args.get("delivery_address"),
+                                    profile,
+                                    all_user_texts,
+                                )
+                                raw_args["delivery_address"] = safe_addr
+                                sanitized_args = _sanitize_args(raw_args)
 
                         elif tool_name == "place_order":
                             stage = new_pending_state.get("stage")
