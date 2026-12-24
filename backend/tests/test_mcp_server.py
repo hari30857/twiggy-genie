@@ -22,7 +22,8 @@ EXPECTED_TOOLS = {
 
 
 def test_mcp_rejects_unauthenticated_and_invalid_tokens(client):
-    r1 = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    r1 = client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert r1.status_code == 401
 
     r2 = client.post(
@@ -35,8 +36,15 @@ def test_mcp_rejects_unauthenticated_and_invalid_tokens(client):
 
 @pytest.mark.anyio
 async def test_mcp_exact_eight_tools_and_full_order_isolation(client, test_engine_and_session):
-    tok_a = make_eval_token(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=1000)
-    tok_b = make_eval_token(client, diet="nonveg", allergens=[], city="Bengaluru", budget=1000)
+    tok_a = make_eval_token(
+        client,
+        diet="jain",
+        allergens=["gluten", "tree_nut"],
+        city="Bengaluru",
+        budget=1000,
+    )
+    tok_b = make_eval_token(client, diet="nonveg", allergens=[
+    ], city="Bengaluru", budget=1000)
 
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app),
@@ -54,13 +62,15 @@ async def test_mcp_exact_eight_tools_and_full_order_isolation(client, test_engin
                 assert len(tools_resp.tools) == 8
 
                 for t in tools_resp.tools:
-                    props = set((t.input_schema or {}).get("properties", {}).keys())
+                    props = set((t.input_schema or {}).get(
+                        "properties", {}).keys())
                     assert "user_id" not in props
                     assert "ctx" not in props
 
                 # search_restaurants
                 sr = await session_a.call_tool("search_restaurants", {"city": "Bengaluru", "limit": 5})
-                assert "restaurants" in json.dumps(sr.content[0].text if sr.content else "")
+                assert "restaurants" in json.dumps(
+                    sr.content[0].text if sr.content else "")
 
                 # get_menu on R001
                 gm = await session_a.call_tool("get_menu", {"restaurant_id": "R001"})
@@ -68,12 +78,38 @@ async def test_mcp_exact_eight_tools_and_full_order_isolation(client, test_engin
                 assert gm_data["success"] is True
                 assert gm_data["restaurant"]["id"] == "R001"
 
-                # add peanut dish D0023 must be blocked for user A
-                blocked = await session_a.call_tool("add_to_cart", {"dish_id": "D0023", "quantity": 1})
-                assert json.loads(blocked.content[0].text)["success"] is False
+                returned_ids = {dish["id"] for dish in gm_data["menu"]}
 
-                # add safe veg dish D0001 succeeds
-                added = await session_a.call_tool("add_to_cart", {"dish_id": "D0001", "quantity": 1})
+                # Saved gluten & tree_nut allergies must be enforced even when only_safe is omitted.
+                assert all(
+                    "gluten" not in dish["allergens"]
+                    and "tree_nut" not in dish["allergens"]
+                    for dish in gm_data["menu"]
+                )
+                assert {"D0003", "D0004", "D0009"}.isdisjoint(returned_ids)
+
+                # Peanut-containing Jain dishes (e.g., D0023 Lemon Rice) are allowed
+                # because peanut is NOT restricted for this profile.
+                peanut_dishes = [
+                    dish for dish in gm_data["menu"] if "peanut" in dish["allergens"]
+                ]
+                assert len(peanut_dishes) > 0
+                assert all(dish["is_safe_for_profile"] is True for dish in peanut_dishes)
+
+                # Unsafe gluten & tree_nut dish D0003 (Rava Upma) must be blocked from cart
+                blocked_allergen = await session_a.call_tool(
+                    "add_to_cart", {"dish_id": "D0003", "quantity": 1}
+                )
+                assert json.loads(blocked_allergen.content[0].text)["success"] is False
+
+                # Non-Jain dish D0001 (Mysore Masala Dosa) must be blocked for Jain user A
+                blocked_diet = await session_a.call_tool(
+                    "add_to_cart", {"dish_id": "D0001", "quantity": 1}
+                )
+                assert json.loads(blocked_diet.content[0].text)["success"] is False
+
+                # Add safe Jain, allergen-free dish D0005 (Idli Sambar) succeeds
+                added = await session_a.call_tool("add_to_cart", {"dish_id": "D0005", "quantity": 1})
                 assert json.loads(added.content[0].text)["success"] is True
 
                 # view_cart
@@ -131,7 +167,8 @@ def test_mcp_transport_security_settings_strict():
 
 
 def test_mcp_accepts_render_host_and_rejects_unapproved_host(client):
-    tok = make_eval_token(client, diet="veg", allergens=[], city="Bengaluru", budget=500)
+    tok = make_eval_token(client, diet="veg", allergens=[],
+                          city="Bengaluru", budget=500)
     payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 
     # Render hostname WITHOUT Bearer JWT must still be rejected with 401 (auth preserved)
@@ -153,7 +190,8 @@ def test_mcp_accepts_render_host_and_rejects_unapproved_host(client):
         json=payload,
     )
     assert render_resp.status_code == 200
-    assert {t["name"] for t in render_resp.json()["result"]["tools"]} == EXPECTED_TOOLS
+    assert {t["name"] for t in render_resp.json()["result"]["tools"]
+            } == EXPECTED_TOOLS
 
     # Localhost development hostname WITH valid Bearer JWT is accepted
     local_resp = client.post(
@@ -178,3 +216,61 @@ def test_mcp_accepts_render_host_and_rejects_unapproved_host(client):
         json=payload,
     )
     assert evil_resp.status_code == 421
+
+
+@pytest.mark.anyio
+async def test_mcp_get_menu_enforces_gluten_and_tree_nut_and_blocks_ordering(client):
+    # User starts without gluten/tree_nut allergies and adds D0003 (Rava Upma: jain, gluten + tree_nut)
+    tok = make_eval_token(client, diet="jain", allergens=[], city="Bengaluru", budget=1000)
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    assert (
+        client.post("/api/cart/items", headers=headers, json={"dish_id": "D0003", "quantity": 1}).status_code
+        == 200
+    )
+
+    # User updates profile to restrict gluten and tree_nut (peanut stays unrestricted)
+    upd = client.put(
+        "/api/profile",
+        headers=headers,
+        json={"diet": "jain", "allergens": ["Gluten", "Tree_Nut"]},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["allergens"] == ["gluten", "tree_nut"]
+
+    # MCP get_menu must exclude gluten & tree_nut while allowing peanut-only Jain dishes
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
+        base_url="http://127.0.0.1:8000",
+        headers=headers,
+    ) as http_client:
+        async with streamable_http_client(
+            "http://127.0.0.1:8000/mcp", http_client=http_client
+        ) as (r_stream, w_stream):
+            async with ClientSession(r_stream, w_stream) as session:
+                await session.initialize()
+
+                gm = json.loads(
+                    (await session.call_tool("get_menu", {"restaurant_id": "R001"})).content[0].text
+                )
+                assert gm["success"] is True
+                assert all(
+                    "gluten" not in d["allergens"] and "tree_nut" not in d["allergens"]
+                    for d in gm["menu"]
+                )
+                assert any(
+                    "peanut" in d["allergens"] and d["is_safe_for_profile"] is True
+                    for d in gm["menu"]
+                )
+
+                # Adding unsafe dish D0003 directly is blocked
+                add_res = json.loads(
+                    (await session.call_tool("add_to_cart", {"dish_id": "D0003", "quantity": 1})).content[0].text
+                )
+                assert add_res["success"] is False
+
+                # Ordering the previously-added unsafe dish D0003 is blocked at preview_order
+                prev_res = json.loads(
+                    (await session.call_tool("preview_order", {})).content[0].text
+                )
+                assert prev_res["success"] is False

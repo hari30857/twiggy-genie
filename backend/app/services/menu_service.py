@@ -63,7 +63,8 @@ def get_menu(
     dishes = q.order_by(Dish.name.asc(), Dish.price.asc()).all()
 
     excluded = set(normalize_allergens(exclude_allergens))
-    if only_safe and user_profile and user_profile.allergens:
+
+    if user_profile and user_profile.allergens:
         excluded.update(normalize_allergens(user_profile.allergens))
 
     limit_clamped = max(1, min(int(limit), 200))

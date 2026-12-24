@@ -42,7 +42,8 @@ _NEGATIVE_OR_QUESTION_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-_SENSITIVE_ARG_KEYS = {"token", "authorization", "password", "api_key", "secret"}
+_SENSITIVE_ARG_KEYS = {"token", "authorization",
+                       "password", "api_key", "secret"}
 
 
 def _sanitize_args(args: dict[str, Any] | None) -> dict[str, Any]:
@@ -88,7 +89,8 @@ def _summarize_tool_result(tool_name: str, payload: dict[str, Any]) -> str:
             f"(can_checkout={payload.get('can_checkout')})"
         )
     if tool_name == "preview_order":
-        hv = " [HIGH-VALUE >₹2000]" if payload.get("requires_high_value_confirm") else ""
+        hv = " [HIGH-VALUE >₹2000]" if payload.get(
+            "requires_high_value_confirm") else ""
         return f"Preview created ({payload.get('confirmation_id')}), total ₹{payload.get('total_amount', 0)}{hv}"
     if tool_name == "place_order":
         return f"Order placed ({payload.get('order_id')}), status {payload.get('status')}"
@@ -127,7 +129,8 @@ def _parse_mcp_tool_output(result: Any) -> dict[str, Any]:
 
 
 def _build_system_prompt(profile: UserProfile) -> str:
-    allergens_str = ", ".join(profile.allergens) if profile.allergens else "none"
+    allergens_str = ", ".join(
+        profile.allergens) if profile.allergens else "none"
     address_str = profile.address or f"not set (defaults to {profile.city} center)"
     return f"""You are **Twiggy Genie**, a helpful, safety-first AI food ordering assistant for India.
 
@@ -155,6 +158,23 @@ def _build_system_prompt(profile: UserProfile) -> str:
 3. If the user asks for an unsafe dish (e.g., prawn curry when allergic to shellfish, egg fried rice when allergic to egg, soy dishes when allergic to soy), clearly refuse, explain the allergen/diet conflict, and offer safe verified alternatives if available.
 4. Always pass `dish_id` (e.g., `D0001`) to `add_to_cart`, never rely on dish names being unique.
 5. Cross-city ordering is blocked: only order from open restaurants in `{profile.city}`.
+
+
+### Mandatory Restaurant Name-to-Menu Workflow
+1. Customers identify restaurants by their names, NOT internal restaurant IDs. Never ask customers to provide restaurant IDs.
+2. When a customer requests a restaurant menu using its name:
+   - First call `search_restaurants` using the restaurant name as `query` and the user's profile city (`{profile.city}`) as `city`.
+   - For a named restaurant lookup, use `only_open=false` so you can identify the restaurant even if it is currently closed. Never imply that a closed restaurant is available for ordering.
+   - Examine the returned restaurant names and select the matching restaurant.
+3. If exactly one suitable restaurant matches, take its `id` from the search result and call `get_menu` using that ID as `restaurant_id`.
+4. If multiple restaurants have similar names, show their names and ask the customer which one they mean. Do not guess.
+5. If no suitable match exists, explain that the restaurant could not be found and show close matches if available.
+6. Never invent a restaurant ID or pass a customer-provided restaurant name directly as `restaurant_id`.
+7. Apply the user's saved diet and allergen restrictions when retrieving and presenting the menu. Never describe an unsafe dish as safe.
+8. Present the menu using the restaurant's actual name, dish names, prices and available details. Never expose internal restaurant IDs or dish IDs to customers.
+9. Do not claim that a menu was retrieved unless `get_menu` actually returned a successful result.
+10. Respond in clear English. Do not translate dish categories or safety labels into another language.
+
 
 ### Ambiguity & Clarification Rules
 - If the user's request is vague or missing critical details (e.g., "something nice", "make it two" with no prior dish/cart context), ask a concise clarifying question BEFORE adding anything to the cart.
@@ -211,8 +231,10 @@ def _find_verified_safe_alternatives(
 ) -> list[dict[str, Any]]:
     """Find open-restaurant dishes in the user's city verified against diet and allergens."""
     msg_lower = (user_message or "").lower()
-    hint_keywords = ("fried rice", "rice", "biryani", "noodles", "curry", "dosa", "salad", "dessert")
-    search_queries: list[str | None] = [kw for kw in hint_keywords if kw in msg_lower]
+    hint_keywords = ("fried rice", "rice", "biryani",
+                     "noodles", "curry", "dosa", "salad", "dessert")
+    search_queries: list[str | None] = [
+        kw for kw in hint_keywords if kw in msg_lower]
     search_queries.append(None)
 
     seen_dish_ids: set[str] = set()
@@ -294,7 +316,8 @@ def _build_allergen_refusal_reply(
                 f"— ₹{alt['price']} ({alt['veg_type']}, {allergen_note})"
             )
         lines.append("")
-        lines.append("Would you like me to add one of these safe alternatives to your cart instead?")
+        lines.append(
+            "Would you like me to add one of these safe alternatives to your cart instead?")
     else:
         lines.append("")
         lines.append(
@@ -392,7 +415,8 @@ async def run_agent_turn(
             user_message=user_message,
             conflicts=direct_allergen_conflicts,
         )
-        usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        usage_totals = {"prompt_tokens": 0,
+                        "completion_tokens": 0, "total_tokens": 0}
         metadata = {
             "pending_confirmation": prior_pending if prior_pending else None,
             "order_placed": False,
@@ -452,7 +476,8 @@ async def run_agent_turn(
     messages.append({"role": "user", "content": user_message})
 
     # Track confirmation progression across turns in code (not trusting the LLM!)
-    new_pending_state: dict[str, Any] = dict(prior_pending) if prior_pending else {}
+    new_pending_state: dict[str, Any] = dict(
+        prior_pending) if prior_pending else {}
     order_placed_this_turn = False
     preview_created_this_turn = False
     high_value_prompted_this_turn = False
@@ -481,7 +506,8 @@ async def run_agent_turn(
 
     target_mcp_url = mcp_url or MCP_SERVER_URL
     tool_traces: list[dict[str, Any]] = []
-    usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    usage_totals = {"prompt_tokens": 0,
+                    "completion_tokens": 0, "total_tokens": 0}
     assistant_reply = ""
 
     async def _run_with_http_client(http_client: httpx2.AsyncClient) -> None:
@@ -621,8 +647,10 @@ async def run_agent_turn(
 
                         elif tool_name == "place_order":
                             stage = new_pending_state.get("stage")
-                            expected_cid = new_pending_state.get("confirmation_id")
-                            provided_cid = (raw_args.get("confirmation_id") or "").strip()
+                            expected_cid = new_pending_state.get(
+                                "confirmation_id")
+                            provided_cid = (raw_args.get(
+                                "confirmation_id") or "").strip()
 
                             if preview_created_this_turn or not prior_pending:
                                 blocked_payload = {
@@ -683,7 +711,8 @@ async def run_agent_turn(
                             )
                             payload = _parse_mcp_tool_output(mcp_result)
                             status_label = (
-                                "success" if payload.get("success", True) else "error"
+                                "success" if payload.get(
+                                    "success", True) else "error"
                             )
 
                             # Update pending confirmation tracking
@@ -694,7 +723,8 @@ async def run_agent_turn(
                                     "total_amount": payload["total_amount"],
                                     "eta_minutes": payload["eta_minutes"],
                                     "requires_high_value_confirm": bool(
-                                        payload.get("requires_high_value_confirm")
+                                        payload.get(
+                                            "requires_high_value_confirm")
                                     ),
                                     "restaurant": payload.get("restaurant"),
                                     "items": payload.get("items"),
@@ -715,7 +745,8 @@ async def run_agent_turn(
                                 if not preview_created_this_turn:
                                     new_pending_state = {}
 
-                        duration_ms = round((time.perf_counter() - t0) * 1000, 1)
+                        duration_ms = round(
+                            (time.perf_counter() - t0) * 1000, 1)
                         tool_traces.append(
                             {
                                 "tool_name": tool_name,
