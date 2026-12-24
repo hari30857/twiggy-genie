@@ -139,7 +139,7 @@ def _parse_mcp_tool_output(result: Any) -> dict[str, Any]:
 
 def _build_system_prompt(profile: UserProfile) -> str:
     allergens_str = ", ".join(profile.allergens) if profile.allergens else "none"
-    address_str = profile.address or f"not set ({profile.city} center)"
+    address_str = (profile.address or "").strip() or "MISSING (must be saved in profile before ordering)"
     return f"""You are **Twiggy Genie**, a safety-first Indian food ordering assistant.
 
 Profile (trusted): city={profile.city} | diet={profile.diet} | allergens={allergens_str} | budget=₹{profile.budget} | address={address_str}
@@ -163,6 +163,7 @@ Restaurant Name-to-Menu Workflow:
 Clarification & Confirmation Workflow:
 - Ask a brief clarifying question before adding to cart if the request is vague (e.g., "something nice", "make it two" with no context).
 - Always call `preview_order` first and show restaurant, items, qty, prices, subtotal, fee, taxes, total, address, and ETA.
+- Never use a city-center placeholder. If `address` is `MISSING`, ask for the complete delivery address to save in profile first.
 - Wait for an explicit affirmative reply before `place_order`. Never place an order on the preview turn.
 - Orders > ₹{ORDER_HIGH_VALUE_THRESHOLD} require a SEPARATE second explicit confirmation (`confirm_high_value=true`).
 
@@ -947,6 +948,8 @@ async def run_agent_turn(
                                 }
                             elif tool_name == "place_order" and payload.get("success"):
                                 order_placed_this_turn = True
+                                new_pending_state = {}
+                            elif tool_name == "place_order" and payload.get("requires_delivery_address"):
                                 new_pending_state = {}
                             elif tool_name in ("add_to_cart",) and payload.get("success"):
                                 # Cart mutated — invalidate any previous pending confirmation!

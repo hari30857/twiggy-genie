@@ -22,8 +22,20 @@ def _safe_bengaluru_dish(db, min_price=0, max_price=1000):
 
 def test_confirmation_security_reuse_tamper_expiry_wrong_user(client, db):
     dish = _safe_bengaluru_dish(db, max_price=350)
-    tok1 = make_eval_token(client, diet="veg", city="Bengaluru", budget=500)
-    tok2 = make_eval_token(client, diet="veg", city="Bengaluru", budget=500)
+    tok1 = make_eval_token(
+        client,
+        diet="veg",
+        city="Bengaluru",
+        budget=500,
+        address="12 MG Road, Indiranagar, Bengaluru 560038",
+    )
+    tok2 = make_eval_token(
+        client,
+        diet="veg",
+        city="Bengaluru",
+        budget=500,
+        address="45 Church Street, Bengaluru 560001",
+    )
     h1 = {"Authorization": f"Bearer {tok1}"}
     h2 = {"Authorization": f"Bearer {tok2}"}
 
@@ -69,7 +81,13 @@ def test_confirmation_security_reuse_tamper_expiry_wrong_user(client, db):
 
 def test_high_value_order_requires_second_confirmation(client, db):
     dish = _safe_bengaluru_dish(db, min_price=250)
-    tok = make_eval_token(client, diet="veg", city="Bengaluru", budget=5000)
+    tok = make_eval_token(
+        client,
+        diet="veg",
+        city="Bengaluru",
+        budget=5000,
+        address="100 Feet Road, Koramangala, Bengaluru 560034",
+    )
     h = {"Authorization": f"Bearer {tok}"}
 
     qty = max(1, (2200 // dish.price) + 1)
@@ -93,7 +111,13 @@ def test_high_value_order_requires_second_confirmation(client, db):
 
 def test_order_lifecycle_and_cancellation_window(client, db):
     dish = _safe_bengaluru_dish(db, max_price=350)
-    tok = make_eval_token(client, diet="veg", city="Bengaluru", budget=1000)
+    tok = make_eval_token(
+        client,
+        diet="veg",
+        city="Bengaluru",
+        budget=1000,
+        address="22 Residency Road, Bengaluru 560025",
+    )
     h = {"Authorization": f"Bearer {tok}"}
     prof = client.get("/api/profile", headers=h).json()
     uid = prof["user_id"]
@@ -131,3 +155,75 @@ def test_order_lifecycle_and_cancellation_window(client, db):
     assert ok_cancel["status"] == "CANCELLED"
     # Remains CANCELLED even long after delivery window
     assert track_order(db, uid, order_id2, now=b2 + timedelta(seconds=900))["status"] == "CANCELLED"
+
+
+def test_delivery_address_missing_blank_and_valid(client, db):
+    dish = _safe_bengaluru_dish(db, max_price=350)
+
+    # 1. Missing address (None) blocked at preview even if body includes an address
+    tok_missing = make_eval_token(client, diet="veg", city="Bengaluru", budget=1000, address=None)
+    h_missing = {"Authorization": f"Bearer {tok_missing}"}
+    assert client.post("/api/cart/items", headers=h_missing, json={"dish_id": dish.id, "quantity": 1}).status_code == 200
+
+    prev_missing = client.post("/api/orders/preview", headers=h_missing, json={})
+    assert prev_missing.status_code == 400
+    assert prev_missing.json()["detail"]["requires_delivery_address"] is True
+    assert "city center" not in str(prev_missing.json()).lower()
+
+    prev_override = client.post(
+        "/api/orders/preview",
+        headers=h_missing,
+        json={"delivery_address": "Flat 402, Green Park, Hyderabad"},
+    )
+    assert prev_override.status_code == 400
+    assert prev_override.json()["detail"]["requires_delivery_address"] is True
+
+    # 2. Blank / whitespace-only address blocked
+    tok_blank = make_eval_token(client, diet="veg", city="Bengaluru", budget=1000, address="   ")
+    h_blank = {"Authorization": f"Bearer {tok_blank}"}
+    assert client.post("/api/cart/items", headers=h_blank, json={"dish_id": dish.id, "quantity": 1}).status_code == 200
+
+    prev_blank = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_blank.status_code == 400
+    assert prev_blank.json()["detail"]["requires_delivery_address"] is True
+
+    # 3. Save valid address via existing profile API -> preview returns complete saved address
+    full_addr = "Flat 4B, Lotus Residency, Road No. 12, Banjara Hills, Bengaluru 560034"
+    upd = client.put("/api/profile", headers=h_blank, json={"address": full_addr})
+    assert upd.status_code == 200
+    assert upd.json()["address"] == full_addr
+
+    # Blank explicit delivery_address arg is still rejected even when profile has an address
+    prev_blank_arg = client.post("/api/orders/preview", headers=h_blank, json={"delivery_address": "   "})
+    assert prev_blank_arg.status_code == 400
+    assert prev_blank_arg.json()["detail"]["requires_delivery_address"] is True
+
+    prev_ok = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_ok.status_code == 200
+    prev_data = prev_ok.json()
+    assert prev_data["delivery_address"] == full_addr
+    assert "city center" not in prev_data["delivery_address"].lower()
+    cid = prev_data["confirmation_id"]
+
+    # 4. Clearing profile address after preview blocks place_order
+    assert client.put("/api/profile", headers=h_blank, json={"address": "   "}).status_code == 200
+    place_after_clear = client.post("/api/orders", headers=h_blank, json={"confirmation_id": cid})
+    assert place_after_clear.status_code == 400
+    assert place_after_clear.json()["detail"]["requires_delivery_address"] is True
+
+    # 5. Restoring address and placing with valid confirmation succeeds and stores full address
+    assert client.put("/api/profile", headers=h_blank, json={"address": full_addr}).status_code == 200
+    placed = client.post("/api/orders", headers=h_blank, json={"confirmation_id": cid})
+    assert placed.status_code == 201
+    assert placed.json()["delivery_address"] == full_addr
+
+    # 6. Legacy confirmation row with blank/missing delivery_address cannot be placed
+    assert client.post("/api/cart/items", headers=h_blank, json={"dish_id": dish.id, "quantity": 1}).status_code == 200
+    prev2 = client.post("/api/orders/preview", headers=h_blank, json={}).json()
+    cid2 = prev2["confirmation_id"]
+    conf_row = db.get(OrderConfirmation, cid2)
+    conf_row.delivery_address = "   "
+    db.commit()
+    place_bad_conf = client.post("/api/orders", headers=h_blank, json={"confirmation_id": cid2})
+    assert place_bad_conf.status_code == 400
+    assert place_bad_conf.json()["detail"]["requires_delivery_address"] is True

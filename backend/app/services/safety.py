@@ -162,6 +162,24 @@ def check_city_match(
     return True, None
 
 
+def validate_delivery_address(
+    delivery_address: str | None,
+) -> tuple[bool, str | None, str | None]:
+    """Validate that a delivery address is present and non-blank.
+
+    Returns (is_valid, cleaned_address, error_message).
+    """
+    cleaned = (delivery_address or "").strip()
+    if not cleaned:
+        return (
+            False,
+            None,
+            "A complete delivery address is required before placing an order. "
+            "Please save your delivery address in your profile and preview your order again.",
+        )
+    return True, cleaned, None
+
+
 def validate_dish_safety_for_profile(
     diet: str,
     user_allergens: list[str] | None,

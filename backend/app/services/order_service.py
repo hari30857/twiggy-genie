@@ -21,7 +21,11 @@ from app.database.models import (
 )
 from app.services.cart_service import validate_cart_contents
 from app.services.geo_service import estimate_eta_minutes
-from app.services.safety import compute_cart_hash, compute_price_breakdown
+from app.services.safety import (
+    compute_cart_hash,
+    compute_price_breakdown,
+    validate_delivery_address,
+)
 
 ORDER_STAGES = [
     "PLACED",
@@ -176,13 +180,29 @@ def preview_order(
             "validation_issues": issues,
         }
 
-    # Resolve delivery address ONLY from user-supplied arg or user profile
-    # (never from restaurant data).
-    effective_address = (
-        delivery_address.strip()
-        if delivery_address and delivery_address.strip()
-        else (profile.address.strip() if profile.address else None)
+    # Check the authenticated user's saved delivery address before allowing preview.
+    # Never fall back to a city-center placeholder or restaurant data.
+    profile_addr_ok, saved_address, profile_addr_err = validate_delivery_address(
+        profile.address
     )
+    if not profile_addr_ok or not saved_address:
+        return {
+            "success": False,
+            "requires_delivery_address": True,
+            "error": profile_addr_err,
+        }
+
+    if delivery_address is not None:
+        arg_ok, cleaned_arg, arg_err = validate_delivery_address(delivery_address)
+        if not arg_ok or not cleaned_arg:
+            return {
+                "success": False,
+                "requires_delivery_address": True,
+                "error": arg_err,
+            }
+        effective_address = cleaned_arg
+    else:
+        effective_address = saved_address
 
     subtotal = sum(item["line_total"] for item in items)
     breakdown = compute_price_breakdown(subtotal)
@@ -248,7 +268,7 @@ def preview_order(
             "city": restaurant.city,
             "cuisine": restaurant.cuisine,
         },
-        "delivery_address": effective_address or f"{restaurant.city} (city center)",
+        "delivery_address": effective_address,
         "items": snapshot,
         "eta_minutes": eta,
         **breakdown,
@@ -313,6 +333,24 @@ def place_order(
     profile = db.get(UserProfile, user_id)
     if not profile:
         return {"success": False, "error": "User profile not found."}
+
+    profile_addr_ok, _, profile_addr_err = validate_delivery_address(profile.address)
+    if not profile_addr_ok:
+        return {
+            "success": False,
+            "requires_delivery_address": True,
+            "error": profile_addr_err,
+        }
+
+    conf_addr_ok, confirmed_address, conf_addr_err = validate_delivery_address(
+        confirmation.delivery_address
+    )
+    if not conf_addr_ok or not confirmed_address:
+        return {
+            "success": False,
+            "requires_delivery_address": True,
+            "error": conf_addr_err,
+        }
 
     cart_query = db.query(Cart).filter(Cart.id == confirmation.cart_id)
     if db.bind and db.bind.dialect.name == "postgresql":

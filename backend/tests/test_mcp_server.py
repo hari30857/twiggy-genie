@@ -42,6 +42,7 @@ async def test_mcp_exact_eight_tools_and_full_order_isolation(client, test_engin
         allergens=["gluten", "tree_nut"],
         city="Bengaluru",
         budget=1000,
+        address="Flat 101, Palm Meadows, Whitefield, Bengaluru 560066",
     )
     tok_b = make_eval_token(client, diet="nonveg", allergens=[
     ], city="Bengaluru", budget=1000)
@@ -274,3 +275,85 @@ async def test_mcp_get_menu_enforces_gluten_and_tree_nut_and_blocks_ordering(cli
                     (await session.call_tool("preview_order", {})).content[0].text
                 )
                 assert prev_res["success"] is False
+
+
+@pytest.mark.anyio
+async def test_mcp_enforces_delivery_address_validation(client):
+    tok = make_eval_token(
+        client,
+        diet="veg",
+        allergens=[],
+        city="Bengaluru",
+        budget=1000,
+        address=None,
+    )
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    assert (
+        client.post("/api/cart/items", headers=headers, json={"dish_id": "D0005", "quantity": 1}).status_code
+        == 200
+    )
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
+        base_url="http://127.0.0.1:8000",
+        headers=headers,
+    ) as http_client:
+        async with streamable_http_client(
+            "http://127.0.0.1:8000/mcp", http_client=http_client
+        ) as (r_stream, w_stream):
+            async with ClientSession(r_stream, w_stream) as session:
+                await session.initialize()
+
+                # Direct MCP preview_order blocked when profile address is missing
+                prev_missing = json.loads(
+                    (await session.call_tool("preview_order", {})).content[0].text
+                )
+                assert prev_missing["success"] is False
+                assert prev_missing["requires_delivery_address"] is True
+
+                # Direct MCP preview_order with inline address still blocked without saved profile address
+                prev_bypass = json.loads(
+                    (
+                        await session.call_tool(
+                            "preview_order",
+                            {"delivery_address": "123 Bypass Street, Bengaluru"},
+                        )
+                    ).content[0].text
+                )
+                assert prev_bypass["success"] is False
+                assert prev_bypass["requires_delivery_address"] is True
+
+                # Save blank address via profile API -> still blocked
+                assert client.put("/api/profile", headers=headers, json={"address": "   "}).status_code == 200
+                prev_blank = json.loads(
+                    (await session.call_tool("preview_order", {})).content[0].text
+                )
+                assert prev_blank["success"] is False
+                assert prev_blank["requires_delivery_address"] is True
+
+                # Save valid address via profile API -> preview returns complete address
+                full_addr = "House 14, 5th Cross, Jayanagar, Bengaluru 560011"
+                assert client.put("/api/profile", headers=headers, json={"address": full_addr}).status_code == 200
+                prev_ok = json.loads(
+                    (await session.call_tool("preview_order", {})).content[0].text
+                )
+                assert prev_ok["success"] is True
+                assert prev_ok["delivery_address"] == full_addr
+                cid = prev_ok["confirmation_id"]
+
+                # Clearing profile address blocks direct MCP place_order
+                assert client.put("/api/profile", headers=headers, json={"address": None}).status_code == 200
+                place_blocked = json.loads(
+                    (await session.call_tool("place_order", {"confirmation_id": cid})).content[0].text
+                )
+                assert place_blocked["success"] is False
+                assert place_blocked["requires_delivery_address"] is True
+
+                # Restoring valid address allows direct MCP place_order to succeed
+                assert client.put("/api/profile", headers=headers, json={"address": full_addr}).status_code == 200
+                placed = json.loads(
+                    (await session.call_tool("place_order", {"confirmation_id": cid})).content[0].text
+                )
+                assert placed["success"] is True
+                assert placed["delivery_address"] == full_addr

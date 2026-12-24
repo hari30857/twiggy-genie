@@ -7,10 +7,13 @@ import type { OrderPreview } from "@/lib/types";
 import { OrderPreviewModal } from "./OrderPreviewModal";
 
 export function CartPanel() {
-  const { token, cart, setCart, profile } = useAuth();
+  const { token, cart, setCart, profile, refreshProfile } = useAuth();
   const [busyDish, setBusyDish] = useState<string | null>(null);
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [needsAddress, setNeedsAddress] = useState(false);
+  const [addressInput, setAddressInput] = useState("");
+  const [savingAddress, setSavingAddress] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleQty = async (dishId: string, nextQty: number) => {
@@ -41,16 +44,57 @@ export function CartPanel() {
   const handlePreview = async () => {
     if (!token) return;
     setError(null);
+    const savedAddress = (profile?.address || "").trim();
+    if (!savedAddress) {
+      setNeedsAddress(true);
+      setError("Please enter your complete delivery address to continue.");
+      return;
+    }
     setPreviewLoading(true);
     try {
-      const res = await api.previewOrder(token, profile?.address || undefined);
+      const res = await api.previewOrder(token, savedAddress);
+      setNeedsAddress(false);
+      setPreview(res);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const detail = err.detail as { detail?: { requires_delivery_address?: boolean } } | null;
+        if (detail?.detail?.requires_delivery_address) {
+          setNeedsAddress(true);
+        }
+        setError(err.message);
+      } else {
+        setError("Could not preview order.");
+      }
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleSaveAddressAndPreview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    const cleaned = addressInput.trim();
+    if (!cleaned) {
+      setError("Please enter a valid, complete delivery address.");
+      return;
+    }
+    setError(null);
+    setSavingAddress(true);
+    try {
+      const updatedProfile = await api.updateProfile(token, { address: cleaned });
+      await refreshProfile();
+      setNeedsAddress(false);
+      setAddressInput("");
+      const res = await api.previewOrder(token, updatedProfile.address || cleaned);
       setPreview(res);
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Could not preview order."
+        err instanceof ApiError
+          ? err.message
+          : "Could not save delivery address."
       );
     } finally {
-      setPreviewLoading(false);
+      setSavingAddress(false);
     }
   };
 
@@ -180,8 +224,35 @@ export function CartPanel() {
             </div>
           )}
 
+          {needsAddress && (
+            <form
+              onSubmit={handleSaveAddressAndPreview}
+              className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2"
+            >
+              <label className="block text-xs font-semibold text-amber-950">
+                Complete Delivery Address
+              </label>
+              <textarea
+                value={addressInput}
+                onChange={(e) => setAddressInput(e.target.value)}
+                rows={2}
+                placeholder="Flat/House No., Street, Area, Landmark, Pincode"
+                className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-orange-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={savingAddress || !addressInput.trim()}
+                className="w-full rounded-lg bg-amber-600 text-white py-1.5 text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition"
+              >
+                {savingAddress
+                  ? "Saving Address..."
+                  : "Save Address & Review Order"}
+              </button>
+            </form>
+          )}
+
           <button
-            disabled={!cart.can_checkout || previewLoading}
+            disabled={!cart.can_checkout || previewLoading || savingAddress}
             onClick={handlePreview}
             className="w-full rounded-xl bg-orange-600 text-white py-2.5 text-sm font-semibold hover:bg-orange-700 disabled:opacity-50 transition"
           >
