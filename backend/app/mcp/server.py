@@ -1,5 +1,6 @@
 from mcp.server import MCPServer
 from mcp.server.auth.settings import AuthSettings
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 
 from app.config import MCP_ISSUER_URL, MCP_PUBLIC_URL
@@ -8,6 +9,27 @@ from app.mcp.tools import (
     register_cart_tools,
     register_catalog_tools,
     register_order_tools,
+)
+
+# Explicit DNS rebinding protection allowlist for Streamable HTTP /mcp.
+# Wildcards are intentionally NOT used; only local dev hosts and the
+# deployed Render hostname are allowed.
+transport_security = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    validate_host=True,
+    validate_origin=True,
+    allowed_hosts=[
+        "127.0.0.1:*",
+        "localhost:*",
+        "[::1]:*",
+        "twiggy-genie-2tfx.onrender.com",
+    ],
+    allowed_origins=[
+        "http://127.0.0.1:*",
+        "http://localhost:*",
+        "http://[::1]:*",
+        "https://twiggy-genie-2tfx.onrender.com",
+    ],
 )
 
 auth_settings = AuthSettings(

@@ -6,6 +6,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.main import app
+from app.mcp.server import transport_security
 from tests.conftest import make_eval_token
 
 EXPECTED_TOOLS = {
@@ -117,3 +118,63 @@ async def test_mcp_exact_eight_tools_and_full_order_isolation(client, test_engin
                     (await session_a.call_tool("cancel_order", {"order_id": oid, "reason": "test"})).content[0].text
                 )
                 assert cancelled["success"] is True and cancelled["status"] == "CANCELLED"
+
+
+def test_mcp_transport_security_settings_strict():
+    assert transport_security.enable_dns_rebinding_protection is True
+    assert transport_security.validate_host is True
+    assert transport_security.validate_origin is True
+    assert "*" not in transport_security.allowed_hosts
+    assert "twiggy-genie-2tfx.onrender.com" in transport_security.allowed_hosts
+    assert "127.0.0.1:*" in transport_security.allowed_hosts
+    assert "localhost:*" in transport_security.allowed_hosts
+
+
+def test_mcp_accepts_render_host_and_rejects_unapproved_host(client):
+    tok = make_eval_token(client, diet="veg", allergens=[], city="Bengaluru", budget=500)
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+    # Render hostname WITHOUT Bearer JWT must still be rejected with 401 (auth preserved)
+    unauth = client.post(
+        "/mcp",
+        headers={"Host": "twiggy-genie-2tfx.onrender.com"},
+        json=payload,
+    )
+    assert unauth.status_code == 401
+
+    # Render hostname WITH valid Bearer JWT is accepted (not 421)
+    render_resp = client.post(
+        "/mcp",
+        headers={
+            "Host": "twiggy-genie-2tfx.onrender.com",
+            "Authorization": f"Bearer {tok}",
+            "Accept": "application/json, text/event-stream",
+        },
+        json=payload,
+    )
+    assert render_resp.status_code == 200
+    assert {t["name"] for t in render_resp.json()["result"]["tools"]} == EXPECTED_TOOLS
+
+    # Localhost development hostname WITH valid Bearer JWT is accepted
+    local_resp = client.post(
+        "/mcp",
+        headers={
+            "Host": "localhost:8000",
+            "Authorization": f"Bearer {tok}",
+            "Accept": "application/json, text/event-stream",
+        },
+        json=payload,
+    )
+    assert local_resp.status_code == 200
+
+    # Unapproved hostname WITH valid Bearer JWT MUST be rejected with 421
+    evil_resp = client.post(
+        "/mcp",
+        headers={
+            "Host": "evil.example.com",
+            "Authorization": f"Bearer {tok}",
+            "Accept": "application/json, text/event-stream",
+        },
+        json=payload,
+    )
+    assert evil_resp.status_code == 421

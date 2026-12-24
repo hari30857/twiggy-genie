@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import CORS_ORIGINS
-from app.mcp.server import mcp
+from app.mcp.server import mcp, transport_security
 from app.routers import auth, cart, chat, evaluation, orders, profile, restaurants
 
 
@@ -55,5 +55,6 @@ app.mount(
     mcp.streamable_http_app(
         stateless_http=True,
         json_response=True,
+        transport_security=transport_security,
     ),
 )
