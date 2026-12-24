@@ -113,8 +113,15 @@ def make_eval_token(
     city: str = "Bengaluru",
     budget: int = 500,
     address: str | None = None,
+    address_street: str | None = None,
+    address_locality: str | None = None,
+    address_state: str | None = None,
+    address_pincode: str | None = None,
+    address_lat: float | None = None,
+    address_lng: float | None = None,
+    google_place_id: str | None = None,
 ) -> str:
-    payload = {
+    payload: dict = {
         "diet": diet,
         "allergens": allergens or [],
         "city": city,
@@ -122,6 +129,20 @@ def make_eval_token(
     }
     if address is not None:
         payload["address"] = address
+    if address_street is not None:
+        payload["address_street"] = address_street
+    if address_locality is not None:
+        payload["address_locality"] = address_locality
+    if address_state is not None:
+        payload["address_state"] = address_state
+    if address_pincode is not None:
+        payload["address_pincode"] = address_pincode
+    if address_lat is not None:
+        payload["address_lat"] = address_lat
+    if address_lng is not None:
+        payload["address_lng"] = address_lng
+    if google_place_id is not None:
+        payload["google_place_id"] = google_place_id
     resp = client.post("/api/eval/token", json=payload)
     assert resp.status_code == 200, resp.text
     return resp.json()["token"]

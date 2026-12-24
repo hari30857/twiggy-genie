@@ -5,9 +5,14 @@ import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
+  GoogleAddressPicker,
+  isStructuredAddressComplete,
+} from "@/components/GoogleAddressPicker";
+import {
   SUPPORTED_ALLERGENS,
   SUPPORTED_CITIES,
   type DietType,
+  type StructuredAddress,
   type UserProfile,
 } from "@/lib/types";
 
@@ -21,7 +26,16 @@ function ProfileForm({
   onSaved: () => Promise<void>;
 }) {
   const [city, setCity] = useState(profile.city);
-  const [address, setAddress] = useState(profile.address || "");
+  const [addressData, setAddressData] = useState<StructuredAddress>({
+    address: profile.address || null,
+    address_street: profile.address_street || null,
+    address_locality: profile.address_locality || null,
+    address_state: profile.address_state || null,
+    address_pincode: profile.address_pincode || null,
+    address_lat: profile.address_lat ?? null,
+    address_lng: profile.address_lng ?? null,
+    google_place_id: profile.google_place_id || null,
+  });
   const [diet, setDiet] = useState<DietType>(profile.diet);
   const [allergens, setAllergens] = useState<string[]>(profile.allergens || []);
   const [budget, setBudget] = useState(profile.budget);
@@ -35,6 +49,16 @@ function ProfileForm({
     );
   };
 
+  const handleAddressChange = (next: StructuredAddress) => {
+    setAddressData(next);
+    if (next.city) {
+      const matched = SUPPORTED_CITIES.find(
+        (c) => c.toLowerCase() === next.city!.toLowerCase()
+      );
+      if (matched) setCity(matched);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
@@ -43,14 +67,24 @@ function ProfileForm({
     try {
       await api.updateProfile(token, {
         city,
-        address: address.trim() || null,
+        address: addressData.address,
+        address_street: addressData.address_street,
+        address_locality: addressData.address_locality,
+        address_state: addressData.address_state,
+        address_pincode: addressData.address_pincode,
+        address_lat: addressData.address_lat,
+        address_lng: addressData.address_lng,
+        google_place_id: addressData.google_place_id,
         diet,
         allergens,
         budget: Number(budget),
       });
       await onSaved();
+      const addrCheck = isStructuredAddressComplete(addressData);
       setMessage(
-        "Preferences saved! Your cart and Genie guardrails are now revalidated."
+        addrCheck.valid
+          ? "Profile and complete delivery address saved! You can return to your cart to preview and confirm your order."
+          : "Preferences saved! Please select a complete delivery address with PIN code from autocomplete before placing orders."
       );
     } catch (err) {
       setError(
@@ -73,8 +107,14 @@ function ProfileForm({
       </div>
 
       {message && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          {message}
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 space-y-2">
+          <div>{message}</div>
+          <Link
+            href="/"
+            className="inline-block rounded-lg bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-semibold hover:bg-emerald-800 transition"
+          >
+            Return to Cart & Preview Order
+          </Link>
         </div>
       )}
       {error && (
@@ -132,18 +172,10 @@ function ProfileForm({
           />
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-stone-700 mb-1">
-            Delivery address
-          </label>
-          <input
-            type="text"
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder="Street, Area, Landmark"
-            className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
-          />
-        </div>
+        <GoogleAddressPicker
+          value={addressData}
+          onChange={handleAddressChange}
+        />
 
         <div>
           <label className="block text-sm font-medium text-stone-700 mb-2">

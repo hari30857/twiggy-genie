@@ -42,7 +42,14 @@ async def test_mcp_exact_eight_tools_and_full_order_isolation(client, test_engin
         allergens=["gluten", "tree_nut"],
         city="Bengaluru",
         budget=1000,
-        address="Flat 101, Palm Meadows, Whitefield, Bengaluru 560066",
+        address="Flat 101, Palm Meadows, Whitefield, Bengaluru, Karnataka 560066, India",
+        address_street="Flat 101, Palm Meadows",
+        address_locality="Whitefield",
+        address_state="Karnataka",
+        address_pincode="560066",
+        address_lat=12.9698,
+        address_lng=77.7499,
+        google_place_id="ChIJWhitefieldPalmMeadows001",
     )
     tok_b = make_eval_token(client, diet="nonveg", allergens=[
     ], city="Bengaluru", budget=1000)
@@ -332,9 +339,19 @@ async def test_mcp_enforces_delivery_address_validation(client):
                 assert prev_blank["success"] is False
                 assert prev_blank["requires_delivery_address"] is True
 
-                # Save valid address via profile API -> preview returns complete address
-                full_addr = "House 14, 5th Cross, Jayanagar, Bengaluru 560011"
-                assert client.put("/api/profile", headers=headers, json={"address": full_addr}).status_code == 200
+                # Save valid structured address via profile API -> preview returns complete address
+                full_addr = "House 14, 5th Cross, Jayanagar, Bengaluru, Karnataka 560011, India"
+                valid_addr_payload = {
+                    "address": full_addr,
+                    "address_street": "House 14, 5th Cross",
+                    "address_locality": "Jayanagar",
+                    "address_state": "Karnataka",
+                    "address_pincode": "560011",
+                    "address_lat": 12.9250,
+                    "address_lng": 77.5938,
+                    "google_place_id": "ChIJJayanagar5thCross001",
+                }
+                assert client.put("/api/profile", headers=headers, json=valid_addr_payload).status_code == 200
                 prev_ok = json.loads(
                     (await session.call_tool("preview_order", {})).content[0].text
                 )
@@ -350,8 +367,8 @@ async def test_mcp_enforces_delivery_address_validation(client):
                 assert place_blocked["success"] is False
                 assert place_blocked["requires_delivery_address"] is True
 
-                # Restoring valid address allows direct MCP place_order to succeed
-                assert client.put("/api/profile", headers=headers, json={"address": full_addr}).status_code == 200
+                # Restoring valid structured address allows direct MCP place_order to succeed
+                assert client.put("/api/profile", headers=headers, json=valid_addr_payload).status_code == 200
                 placed = json.loads(
                     (await session.call_tool("place_order", {"confirmation_id": cid})).content[0].text
                 )

@@ -19,6 +19,13 @@ def _serialize_profile(user, profile: UserProfile) -> dict:
         "name": user.name,
         "email": user.email,
         "address": profile.address,
+        "address_street": profile.address_street,
+        "address_locality": profile.address_locality,
+        "address_state": profile.address_state,
+        "address_pincode": profile.address_pincode,
+        "address_lat": profile.address_lat,
+        "address_lng": profile.address_lng,
+        "google_place_id": profile.google_place_id,
         "diet": profile.diet,
         "allergens": normalize_allergens(profile.allergens),
         "city": profile.city,
@@ -57,6 +64,21 @@ def update_profile(
         )
 
     updates = data.model_dump(exclude_unset=True)
+    address_meta_keys = (
+        "address_street",
+        "address_locality",
+        "address_state",
+        "address_pincode",
+        "address_lat",
+        "address_lng",
+        "google_place_id",
+    )
+    if "address" in updates and not updates["address"]:
+        # Clearing the formatted address also clears stale place metadata unless re-supplied.
+        for meta_key in address_meta_keys:
+            if meta_key not in updates:
+                setattr(profile, meta_key, None)
+
     for key, value in updates.items():
         if key == "allergens":
             profile.allergens = normalize_allergens(value)
@@ -66,8 +88,8 @@ def update_profile(
             profile.city = value
         elif key == "budget" and value is not None:
             profile.budget = value
-        elif key == "address":
-            profile.address = value
+        elif key in ("address", *address_meta_keys):
+            setattr(profile, key, value)
 
     db.commit()
     db.refresh(profile)

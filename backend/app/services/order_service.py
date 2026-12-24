@@ -25,6 +25,7 @@ from app.services.safety import (
     compute_cart_hash,
     compute_price_breakdown,
     validate_delivery_address,
+    validate_profile_delivery_address,
 )
 
 ORDER_STAGES = [
@@ -180,10 +181,10 @@ def preview_order(
             "validation_issues": issues,
         }
 
-    # Check the authenticated user's saved delivery address before allowing preview.
+    # Check the authenticated user's saved delivery address completeness before preview.
     # Never fall back to a city-center placeholder or restaurant data.
-    profile_addr_ok, saved_address, profile_addr_err = validate_delivery_address(
-        profile.address
+    profile_addr_ok, saved_address, profile_addr_err = (
+        validate_profile_delivery_address(profile)
     )
     if not profile_addr_ok or not saved_address:
         return {
@@ -334,7 +335,9 @@ def place_order(
     if not profile:
         return {"success": False, "error": "User profile not found."}
 
-    profile_addr_ok, _, profile_addr_err = validate_delivery_address(profile.address)
+    profile_addr_ok, _, profile_addr_err = validate_profile_delivery_address(
+        profile
+    )
     if not profile_addr_ok:
         return {
             "success": False,

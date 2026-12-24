@@ -91,6 +91,13 @@ class UserProfile(Base):
     )
 
     address = Column(String(500), nullable=True)
+    address_street = Column(String(255), nullable=True)
+    address_locality = Column(String(255), nullable=True)
+    address_state = Column(String(100), nullable=True)
+    address_pincode = Column(String(20), nullable=True)
+    address_lat = Column(Float, nullable=True)
+    address_lng = Column(Float, nullable=True)
+    google_place_id = Column(String(255), nullable=True)
     diet = Column(String(20), nullable=False, default="veg")
     allergens = Column(JSON, nullable=False, default=list)
     city = Column(String(100), nullable=False)

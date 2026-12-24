@@ -93,6 +93,30 @@ def migrate() -> None:
                 )
             print("Created index ix_carts_status.")
 
+    # 5. Ensure structured delivery-address columns exist on user_profiles
+    if "user_profiles" in inspector.get_table_names():
+        profile_columns = {
+            col["name"] for col in inspector.get_columns("user_profiles")
+        }
+        new_profile_cols = [
+            ("address_street", "VARCHAR(255)"),
+            ("address_locality", "VARCHAR(255)"),
+            ("address_state", "VARCHAR(100)"),
+            ("address_pincode", "VARCHAR(20)"),
+            ("address_lat", "DOUBLE PRECISION" if dialect == "postgresql" else "FLOAT"),
+            ("address_lng", "DOUBLE PRECISION" if dialect == "postgresql" else "FLOAT"),
+            ("google_place_id", "VARCHAR(255)"),
+        ]
+        with engine.begin() as conn:
+            for col_name, col_type in new_profile_cols:
+                if col_name not in profile_columns:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE user_profiles ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
+                    print(f"Added user_profiles.{col_name} column.")
+
     final_tables = sorted(inspect(engine).get_table_names())
     print("Migration complete. Verified tables:", final_tables)
 

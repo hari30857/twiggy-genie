@@ -30,11 +30,30 @@ export const CUISINES = [
   "Street Food",
 ] as const;
 
+export interface StructuredAddress {
+  address: string | null;
+  address_street: string | null;
+  address_locality: string | null;
+  address_state: string | null;
+  address_pincode: string | null;
+  address_lat: number | null;
+  address_lng: number | null;
+  google_place_id: string | null;
+  city?: string;
+}
+
 export interface UserProfile {
   user_id: string;
   name: string;
   email: string;
   address: string | null;
+  address_street?: string | null;
+  address_locality?: string | null;
+  address_state?: string | null;
+  address_pincode?: string | null;
+  address_lat?: number | null;
+  address_lng?: number | null;
+  google_place_id?: string | null;
   diet: DietType;
   allergens: string[];
   city: string;

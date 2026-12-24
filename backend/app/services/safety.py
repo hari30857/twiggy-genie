@@ -162,10 +162,13 @@ def check_city_match(
     return True, None
 
 
+_INDIAN_PINCODE_RE = re.compile(r"^\d{6}$")
+
+
 def validate_delivery_address(
     delivery_address: str | None,
 ) -> tuple[bool, str | None, str | None]:
-    """Validate that a delivery address is present and non-blank.
+    """Validate that a delivery address string is present and non-blank.
 
     Returns (is_valid, cleaned_address, error_message).
     """
@@ -175,9 +178,99 @@ def validate_delivery_address(
             False,
             None,
             "A complete delivery address is required before placing an order. "
-            "Please save your delivery address in your profile and preview your order again.",
+            "Please select and save your delivery address in your profile.",
         )
     return True, cleaned, None
+
+
+def validate_profile_delivery_address(
+    profile,
+) -> tuple[bool, str | None, str | None]:
+    """Strictly validate completeness of a saved profile delivery address.
+
+    Enforces:
+    - non-blank formatted address (not city-only)
+    - street or locality present
+    - valid 6-digit Indian PIN code
+    - latitude and longitude present and within valid bounds
+    - Google Place ID present
+
+    Returns (is_valid, cleaned_formatted_address, error_message).
+    """
+    formatted = (getattr(profile, "address", None) or "").strip()
+    if not formatted:
+        return (
+            False,
+            None,
+            "A complete delivery address is required before placing an order. "
+            "Please select and save your delivery address in your profile.",
+        )
+
+    city = (getattr(profile, "city", None) or "").strip().lower()
+    state = (getattr(profile, "address_state", None) or "").strip().lower()
+    normalized_addr = re.sub(r"[,\s]+", " ", formatted.lower()).strip()
+    city_only_candidates = {city} if city else set()
+    if city and state:
+        city_only_candidates.add(f"{city} {state}")
+        city_only_candidates.add(f"{city} {state} india")
+    if city:
+        city_only_candidates.add(f"{city} india")
+    if normalized_addr in city_only_candidates:
+        return (
+            False,
+            None,
+            "City-only delivery addresses are not allowed. "
+            "Please select a complete street address with PIN code in your profile.",
+        )
+
+    street = (getattr(profile, "address_street", None) or "").strip()
+    locality = (getattr(profile, "address_locality", None) or "").strip()
+    if not street and not locality:
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: missing street or locality. "
+            "Please select a complete address from autocomplete in your profile.",
+        )
+
+    pincode = (getattr(profile, "address_pincode", None) or "").strip()
+    if not pincode or not _INDIAN_PINCODE_RE.match(pincode):
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: a valid 6-digit PIN code is required. "
+            "Please select a complete address from autocomplete in your profile.",
+        )
+
+    lat = getattr(profile, "address_lat", None)
+    lng = getattr(profile, "address_lng", None)
+    if (
+        lat is None
+        or lng is None
+        or not isinstance(lat, (int, float))
+        or not isinstance(lng, (int, float))
+        or isinstance(lat, bool)
+        or isinstance(lng, bool)
+        or not (-90 <= lat <= 90)
+        or not (-180 <= lng <= 180)
+    ):
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: valid map coordinates are required. "
+            "Please select your address using Google Places autocomplete in your profile.",
+        )
+
+    place_id = (getattr(profile, "google_place_id", None) or "").strip()
+    if not place_id:
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: Google Place ID is missing. "
+            "Please select your address using Google Places autocomplete in your profile.",
+        )
+
+    return True, formatted, None
 
 
 def validate_dish_safety_for_profile(

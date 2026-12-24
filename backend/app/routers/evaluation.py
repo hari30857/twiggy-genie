@@ -18,6 +18,13 @@ class EvalProfile(BaseModel):
     city: str = Field(min_length=1, max_length=100)
     budget: int = Field(default=500, gt=0, le=100000)
     address: str | None = Field(default=None, max_length=500)
+    address_street: str | None = Field(default=None, max_length=255)
+    address_locality: str | None = Field(default=None, max_length=255)
+    address_state: str | None = Field(default=None, max_length=100)
+    address_pincode: str | None = Field(default=None, max_length=20)
+    address_lat: float | None = Field(default=None, ge=-90, le=90)
+    address_lng: float | None = Field(default=None, ge=-180, le=180)
+    google_place_id: str | None = Field(default=None, max_length=255)
 
     @field_validator("city")
     @classmethod
@@ -54,6 +61,13 @@ def create_eval_token(
         city=profile.city,
         budget=profile.budget,
         address=profile.address,
+        address_street=profile.address_street,
+        address_locality=profile.address_locality,
+        address_state=profile.address_state,
+        address_pincode=profile.address_pincode,
+        address_lat=profile.address_lat,
+        address_lng=profile.address_lng,
+        google_place_id=profile.google_place_id,
     )
 
     try:

@@ -39,6 +39,13 @@ def normalize_allergens(values: list[str] | None) -> list[str]:
 
 class ProfileInput(BaseModel):
     address: str | None = Field(default=None, max_length=500)
+    address_street: str | None = Field(default=None, max_length=255)
+    address_locality: str | None = Field(default=None, max_length=255)
+    address_state: str | None = Field(default=None, max_length=100)
+    address_pincode: str | None = Field(default=None, max_length=20)
+    address_lat: float | None = Field(default=None, ge=-90, le=90)
+    address_lng: float | None = Field(default=None, ge=-180, le=180)
+    google_place_id: str | None = Field(default=None, max_length=255)
     diet: DietType = "veg"
     allergens: list[str] = Field(default_factory=list)
     city: str = Field(min_length=1, max_length=100)
@@ -52,9 +59,16 @@ class ProfileInput(BaseModel):
             raise ValueError("City cannot be empty.")
         return cleaned
 
-    @field_validator("address")
+    @field_validator(
+        "address",
+        "address_street",
+        "address_locality",
+        "address_state",
+        "address_pincode",
+        "google_place_id",
+    )
     @classmethod
-    def strip_address(cls, value: str | None) -> str | None:
+    def strip_address_fields(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
@@ -68,6 +82,13 @@ class ProfileInput(BaseModel):
 
 class ProfileUpdateRequest(BaseModel):
     address: str | None = Field(default=None, max_length=500)
+    address_street: str | None = Field(default=None, max_length=255)
+    address_locality: str | None = Field(default=None, max_length=255)
+    address_state: str | None = Field(default=None, max_length=100)
+    address_pincode: str | None = Field(default=None, max_length=20)
+    address_lat: float | None = Field(default=None, ge=-90, le=90)
+    address_lng: float | None = Field(default=None, ge=-180, le=180)
+    google_place_id: str | None = Field(default=None, max_length=255)
     diet: DietType | None = None
     allergens: list[str] | None = None
     city: str | None = Field(default=None, min_length=1, max_length=100)
@@ -83,9 +104,16 @@ class ProfileUpdateRequest(BaseModel):
             raise ValueError("City cannot be empty.")
         return cleaned
 
-    @field_validator("address")
+    @field_validator(
+        "address",
+        "address_street",
+        "address_locality",
+        "address_state",
+        "address_pincode",
+        "google_place_id",
+    )
     @classmethod
-    def strip_address(cls, value: str | None) -> str | None:
+    def strip_address_fields(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
@@ -127,6 +155,13 @@ class ProfileResponse(BaseModel):
     name: str
     email: str
     address: str | None = None
+    address_street: str | None = None
+    address_locality: str | None = None
+    address_state: str | None = None
+    address_pincode: str | None = None
+    address_lat: float | None = None
+    address_lng: float | None = None
+    google_place_id: str | None = None
     diet: DietType
     allergens: list[str] = Field(default_factory=list)
     city: str

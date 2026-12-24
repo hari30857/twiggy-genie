@@ -20,6 +20,28 @@ def _safe_bengaluru_dish(db, min_price=0, max_price=1000):
     )
 
 
+def _valid_bengaluru_addr(
+    address: str = "12 MG Road, Indiranagar, Bengaluru, Karnataka 560038, India",
+    street: str = "12 MG Road",
+    locality: str = "Indiranagar",
+    state: str = "Karnataka",
+    pincode: str = "560038",
+    lat: float = 12.9716,
+    lng: float = 77.6412,
+    place_id: str = "ChIJbU60yXAWrjsR4E9-UejD3_g",
+) -> dict:
+    return {
+        "address": address,
+        "address_street": street,
+        "address_locality": locality,
+        "address_state": state,
+        "address_pincode": pincode,
+        "address_lat": lat,
+        "address_lng": lng,
+        "google_place_id": place_id,
+    }
+
+
 def test_confirmation_security_reuse_tamper_expiry_wrong_user(client, db):
     dish = _safe_bengaluru_dish(db, max_price=350)
     tok1 = make_eval_token(
@@ -27,14 +49,22 @@ def test_confirmation_security_reuse_tamper_expiry_wrong_user(client, db):
         diet="veg",
         city="Bengaluru",
         budget=500,
-        address="12 MG Road, Indiranagar, Bengaluru 560038",
+        **_valid_bengaluru_addr(),
     )
     tok2 = make_eval_token(
         client,
         diet="veg",
         city="Bengaluru",
         budget=500,
-        address="45 Church Street, Bengaluru 560001",
+        **_valid_bengaluru_addr(
+            address="45 Church Street, Shanthala Nagar, Bengaluru, Karnataka 560001, India",
+            street="45 Church Street",
+            locality="Shanthala Nagar",
+            pincode="560001",
+            lat=12.9756,
+            lng=77.6066,
+            place_id="ChIJChurchStTestPlaceId001",
+        ),
     )
     h1 = {"Authorization": f"Bearer {tok1}"}
     h2 = {"Authorization": f"Bearer {tok2}"}
@@ -86,7 +116,15 @@ def test_high_value_order_requires_second_confirmation(client, db):
         diet="veg",
         city="Bengaluru",
         budget=5000,
-        address="100 Feet Road, Koramangala, Bengaluru 560034",
+        **_valid_bengaluru_addr(
+            address="100 Feet Road, Koramangala, Bengaluru, Karnataka 560034, India",
+            street="100 Feet Road",
+            locality="Koramangala",
+            pincode="560034",
+            lat=12.9352,
+            lng=77.6245,
+            place_id="ChIJKoramangalaTestPlace001",
+        ),
     )
     h = {"Authorization": f"Bearer {tok}"}
 
@@ -116,7 +154,15 @@ def test_order_lifecycle_and_cancellation_window(client, db):
         diet="veg",
         city="Bengaluru",
         budget=1000,
-        address="22 Residency Road, Bengaluru 560025",
+        **_valid_bengaluru_addr(
+            address="22 Residency Road, Ashok Nagar, Bengaluru, Karnataka 560025, India",
+            street="22 Residency Road",
+            locality="Ashok Nagar",
+            pincode="560025",
+            lat=12.9719,
+            lng=77.5999,
+            place_id="ChIJResidencyTestPlace001",
+        ),
     )
     h = {"Authorization": f"Bearer {tok}"}
     prof = client.get("/api/profile", headers=h).json()
@@ -187,11 +233,90 @@ def test_delivery_address_missing_blank_and_valid(client, db):
     assert prev_blank.status_code == 400
     assert prev_blank.json()["detail"]["requires_delivery_address"] is True
 
-    # 3. Save valid address via existing profile API -> preview returns complete saved address
-    full_addr = "Flat 4B, Lotus Residency, Road No. 12, Banjara Hills, Bengaluru 560034"
-    upd = client.put("/api/profile", headers=h_blank, json={"address": full_addr})
+    # 3. Incomplete addresses are strictly rejected at preview
+    # 3a. City-only address
+    assert (
+        client.put(
+            "/api/profile",
+            headers=h_blank,
+            json=_valid_bengaluru_addr(address="Bengaluru"),
+        ).status_code
+        == 200
+    )
+    prev_city_only = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_city_only.status_code == 400
+    assert prev_city_only.json()["detail"]["requires_delivery_address"] is True
+    assert "city-only" in prev_city_only.json()["detail"]["error"].lower()
+
+    # 3b. Missing PIN code
+    assert (
+        client.put(
+            "/api/profile",
+            headers=h_blank,
+            json=_valid_bengaluru_addr(pincode=None),
+        ).status_code
+        == 200
+    )
+    prev_no_pin = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_no_pin.status_code == 400
+    assert "pin code" in prev_no_pin.json()["detail"]["error"].lower()
+
+    # 3c. Missing street AND locality
+    assert (
+        client.put(
+            "/api/profile",
+            headers=h_blank,
+            json=_valid_bengaluru_addr(street=None, locality=None),
+        ).status_code
+        == 200
+    )
+    prev_no_street = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_no_street.status_code == 400
+    assert "street or locality" in prev_no_street.json()["detail"]["error"].lower()
+
+    # 3d. Missing coordinates
+    assert (
+        client.put(
+            "/api/profile",
+            headers=h_blank,
+            json=_valid_bengaluru_addr(lat=None, lng=None),
+        ).status_code
+        == 200
+    )
+    prev_no_coords = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_no_coords.status_code == 400
+    assert "coordinates" in prev_no_coords.json()["detail"]["error"].lower()
+
+    # 3e. Missing Google Place ID
+    assert (
+        client.put(
+            "/api/profile",
+            headers=h_blank,
+            json=_valid_bengaluru_addr(place_id=None),
+        ).status_code
+        == 200
+    )
+    prev_no_place = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_no_place.status_code == 400
+    assert "place id" in prev_no_place.json()["detail"]["error"].lower()
+
+    # 4. Save valid structured address via existing profile API -> preview returns complete saved address
+    valid_payload = _valid_bengaluru_addr(
+        address="Flat 4B, Lotus Residency, Road No. 12, Indiranagar, Bengaluru, Karnataka 560038, India",
+        street="Flat 4B, Lotus Residency, Road No. 12",
+        locality="Indiranagar",
+        state="Karnataka",
+        pincode="560038",
+        lat=12.9716,
+        lng=77.6412,
+        place_id="ChIJValidLotusResidency001",
+    )
+    full_addr = valid_payload["address"]
+    upd = client.put("/api/profile", headers=h_blank, json=valid_payload)
     assert upd.status_code == 200
     assert upd.json()["address"] == full_addr
+    assert upd.json()["address_pincode"] == "560038"
+    assert upd.json()["google_place_id"] == "ChIJValidLotusResidency001"
 
     # Blank explicit delivery_address arg is still rejected even when profile has an address
     prev_blank_arg = client.post("/api/orders/preview", headers=h_blank, json={"delivery_address": "   "})
@@ -205,19 +330,22 @@ def test_delivery_address_missing_blank_and_valid(client, db):
     assert "city center" not in prev_data["delivery_address"].lower()
     cid = prev_data["confirmation_id"]
 
-    # 4. Clearing profile address after preview blocks place_order
-    assert client.put("/api/profile", headers=h_blank, json={"address": "   "}).status_code == 200
+    # 5. Clearing profile address after preview clears metadata and blocks place_order
+    cleared = client.put("/api/profile", headers=h_blank, json={"address": "   "})
+    assert cleared.status_code == 200
+    assert cleared.json()["google_place_id"] is None
+    assert cleared.json()["address_lat"] is None
     place_after_clear = client.post("/api/orders", headers=h_blank, json={"confirmation_id": cid})
     assert place_after_clear.status_code == 400
     assert place_after_clear.json()["detail"]["requires_delivery_address"] is True
 
-    # 5. Restoring address and placing with valid confirmation succeeds and stores full address
-    assert client.put("/api/profile", headers=h_blank, json={"address": full_addr}).status_code == 200
+    # 6. Restoring valid address and placing with valid confirmation succeeds and stores full address
+    assert client.put("/api/profile", headers=h_blank, json=valid_payload).status_code == 200
     placed = client.post("/api/orders", headers=h_blank, json={"confirmation_id": cid})
     assert placed.status_code == 201
     assert placed.json()["delivery_address"] == full_addr
 
-    # 6. Legacy confirmation row with blank/missing delivery_address cannot be placed
+    # 7. Legacy confirmation row with blank/missing delivery_address cannot be placed
     assert client.post("/api/cart/items", headers=h_blank, json={"dish_id": dish.id, "quantity": 1}).status_code == 200
     prev2 = client.post("/api/orders/preview", headers=h_blank, json={}).json()
     cid2 = prev2["confirmation_id"]

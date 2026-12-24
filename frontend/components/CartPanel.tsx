@@ -1,20 +1,32 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { OrderPreview } from "@/lib/types";
+import { isStructuredAddressComplete } from "./GoogleAddressPicker";
 import { OrderPreviewModal } from "./OrderPreviewModal";
 
 export function CartPanel() {
-  const { token, cart, setCart, profile, refreshProfile } = useAuth();
+  const { token, cart, setCart, profile } = useAuth();
   const [busyDish, setBusyDish] = useState<string | null>(null);
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [needsAddress, setNeedsAddress] = useState(false);
-  const [addressInput, setAddressInput] = useState("");
-  const [savingAddress, setSavingAddress] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const addressCheck = profile
+    ? isStructuredAddressComplete({
+        address: profile.address,
+        address_street: profile.address_street ?? null,
+        address_locality: profile.address_locality ?? null,
+        address_pincode: profile.address_pincode ?? null,
+        address_lat: profile.address_lat ?? null,
+        address_lng: profile.address_lng ?? null,
+        google_place_id: profile.google_place_id ?? null,
+      })
+    : { valid: false, missing: ["saved delivery address"] };
 
   const handleQty = async (dishId: string, nextQty: number) => {
     if (!token) return;
@@ -44,15 +56,16 @@ export function CartPanel() {
   const handlePreview = async () => {
     if (!token) return;
     setError(null);
-    const savedAddress = (profile?.address || "").trim();
-    if (!savedAddress) {
+    if (!addressCheck.valid) {
       setNeedsAddress(true);
-      setError("Please enter your complete delivery address to continue.");
+      setError(
+        `A complete delivery address is required before ordering (missing: ${addressCheck.missing.join(", ")}).`
+      );
       return;
     }
     setPreviewLoading(true);
     try {
-      const res = await api.previewOrder(token, savedAddress);
+      const res = await api.previewOrder(token, profile?.address || undefined);
       setNeedsAddress(false);
       setPreview(res);
     } catch (err) {
@@ -67,34 +80,6 @@ export function CartPanel() {
       }
     } finally {
       setPreviewLoading(false);
-    }
-  };
-
-  const handleSaveAddressAndPreview = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!token) return;
-    const cleaned = addressInput.trim();
-    if (!cleaned) {
-      setError("Please enter a valid, complete delivery address.");
-      return;
-    }
-    setError(null);
-    setSavingAddress(true);
-    try {
-      const updatedProfile = await api.updateProfile(token, { address: cleaned });
-      await refreshProfile();
-      setNeedsAddress(false);
-      setAddressInput("");
-      const res = await api.previewOrder(token, updatedProfile.address || cleaned);
-      setPreview(res);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Could not save delivery address."
-      );
-    } finally {
-      setSavingAddress(false);
     }
   };
 
@@ -224,35 +209,27 @@ export function CartPanel() {
             </div>
           )}
 
-          {needsAddress && (
-            <form
-              onSubmit={handleSaveAddressAndPreview}
-              className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2"
-            >
-              <label className="block text-xs font-semibold text-amber-950">
-                Complete Delivery Address
-              </label>
-              <textarea
-                value={addressInput}
-                onChange={(e) => setAddressInput(e.target.value)}
-                rows={2}
-                placeholder="Flat/House No., Street, Area, Landmark, Pincode"
-                className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-orange-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={savingAddress || !addressInput.trim()}
-                className="w-full rounded-lg bg-amber-600 text-white py-1.5 text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition"
+          {(needsAddress || !addressCheck.valid) && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2">
+              <div className="text-xs font-semibold text-amber-950">
+                Complete Delivery Address Required
+              </div>
+              <p className="text-[11px] text-amber-900">
+                Select your complete delivery address with PIN code using Google
+                Places Autocomplete in your Profile before previewing or placing
+                an order.
+              </p>
+              <Link
+                href="/profile"
+                className="block w-full text-center rounded-lg bg-amber-600 text-white py-1.5 text-xs font-semibold hover:bg-amber-700 transition"
               >
-                {savingAddress
-                  ? "Saving Address..."
-                  : "Save Address & Review Order"}
-              </button>
-            </form>
+                Update Delivery Address in Profile
+              </Link>
+            </div>
           )}
 
           <button
-            disabled={!cart.can_checkout || previewLoading || savingAddress}
+            disabled={!cart.can_checkout || previewLoading}
             onClick={handlePreview}
             className="w-full rounded-xl bg-orange-600 text-white py-2.5 text-sm font-semibold hover:bg-orange-700 disabled:opacity-50 transition"
           >
