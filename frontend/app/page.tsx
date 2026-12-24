@@ -22,9 +22,6 @@ export default function HomePage() {
   return (
     <div className="py-10 sm:py-16 space-y-14">
       <section className="text-center max-w-3xl mx-auto space-y-6">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-100 text-orange-800 text-xs font-semibold">
-          India AI Open Hackathon • Round 2
-        </div>
         <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-stone-900 leading-tight">
           Order Indian food safely with{" "}
           <span className="text-orange-600">Twiggy Genie</span>
