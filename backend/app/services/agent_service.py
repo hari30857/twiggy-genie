@@ -18,6 +18,11 @@ from app.config import (
 )
 from app.database.models import ChatMessage, UserProfile
 from app.services.cart_service import view_cart
+from app.services.restaurant_service import search_restaurants
+from app.services.safety import (
+    detect_direct_allergen_conflict,
+    validate_dish_safety_for_profile,
+)
 
 MAX_TOOL_ITERATIONS = 8
 MAX_HISTORY_MESSAGES = 20
@@ -198,6 +203,108 @@ def _delivery_address_from_user_only(
     return profile.address
 
 
+def _find_verified_safe_alternatives(
+    db: Session,
+    profile: UserProfile,
+    user_message: str,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Find open-restaurant dishes in the user's city verified against diet and allergens."""
+    msg_lower = (user_message or "").lower()
+    hint_keywords = ("fried rice", "rice", "biryani", "noodles", "curry", "dosa", "salad", "dessert")
+    search_queries: list[str | None] = [kw for kw in hint_keywords if kw in msg_lower]
+    search_queries.append(None)
+
+    seen_dish_ids: set[str] = set()
+    verified: list[dict[str, Any]] = []
+
+    for query in search_queries:
+        restaurants = search_restaurants(
+            db=db,
+            city=profile.city,
+            query=query,
+            only_open=True,
+            limit=10,
+            user_profile=profile,
+        )
+        for rest in restaurants:
+            for dish in rest.get("matching_dishes", []):
+                dish_id = dish.get("id")
+                if not dish_id or dish_id in seen_dish_ids:
+                    continue
+                is_safe, _, _ = validate_dish_safety_for_profile(
+                    diet=profile.diet,
+                    user_allergens=profile.allergens,
+                    dish_veg_type=dish.get("veg_type", ""),
+                    dish_jain_friendly=bool(dish.get("jain_friendly")),
+                    dish_allergens=dish.get("allergens"),
+                )
+                if not is_safe:
+                    continue
+                seen_dish_ids.add(dish_id)
+                verified.append(
+                    {
+                        "dish_id": dish_id,
+                        "dish_name": dish["name"],
+                        "price": dish["price"],
+                        "veg_type": dish["veg_type"],
+                        "restaurant_id": rest["id"],
+                        "restaurant_name": rest["name"],
+                        "city": rest["city"],
+                        "allergens": dish.get("allergens", []),
+                    }
+                )
+                if len(verified) >= limit:
+                    return verified
+
+    return verified
+
+
+def _build_allergen_refusal_reply(
+    db: Session,
+    profile: UserProfile,
+    user_message: str,
+    conflicts: list[str],
+) -> str:
+    conflict_text = ", ".join(conflicts)
+    alternatives = _find_verified_safe_alternatives(
+        db=db,
+        profile=profile,
+        user_message=user_message,
+        limit=3,
+    )
+    lines = [
+        f"I can't order **{user_message.strip()}** because your profile lists an allergy to "
+        f"**{conflict_text}**. I did not call any menu or ordering tools for this unsafe request.",
+    ]
+    if alternatives:
+        lines.append("")
+        lines.append(
+            f"Here are safe alternatives in **{profile.city}** verified against your "
+            f"`{profile.diet}` diet and all restricted allergens ({', '.join(profile.allergens or []) or 'none'}):"
+        )
+        for alt in alternatives:
+            allergen_note = (
+                f"allergens: {', '.join(alt['allergens'])}"
+                if alt["allergens"]
+                else "allergens: none"
+            )
+            lines.append(
+                f"- **{alt['dish_name']}** (`{alt['dish_id']}`) from **{alt['restaurant_name']}** "
+                f"— ₹{alt['price']} ({alt['veg_type']}, {allergen_note})"
+            )
+        lines.append("")
+        lines.append("Would you like me to add one of these safe alternatives to your cart instead?")
+    else:
+        lines.append("")
+        lines.append(
+            f"I couldn't find any verified safe alternatives matching your `{profile.diet}` diet "
+            f"and allergen restrictions in **{profile.city}** right now. "
+            "Please let me know another cuisine or dish you'd like to try."
+        )
+    return "\n".join(lines)
+
+
 def _convert_mcp_tools_to_openai(mcp_tools: list[Any]) -> list[dict[str, Any]]:
     converted: list[dict[str, Any]] = []
     for tool in mcp_tools:
@@ -271,6 +378,53 @@ async def run_agent_turn(
     )
     db.add(user_row)
     db.commit()
+
+    # Deterministic pre-LLM allergen guard: block direct requests for dishes
+    # that conflict with the user's saved allergens BEFORE calling any MCP tool.
+    direct_allergen_conflicts = detect_direct_allergen_conflict(
+        user_message=user_message,
+        user_allergens=profile.allergens,
+    )
+    if direct_allergen_conflicts:
+        assistant_reply = _build_allergen_refusal_reply(
+            db=db,
+            profile=profile,
+            user_message=user_message,
+            conflicts=direct_allergen_conflicts,
+        )
+        usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        metadata = {
+            "pending_confirmation": prior_pending if prior_pending else None,
+            "order_placed": False,
+            "high_value_prompted": False,
+            "allergen_conflict_blocked": True,
+            "conflicting_allergens": direct_allergen_conflicts,
+            "provider": active_provider,
+            "model": active_model,
+            "usage": usage_totals,
+        }
+        assistant_row = ChatMessage(
+            user_id=user_id,
+            session_id=active_session_id,
+            role="assistant",
+            content=assistant_reply,
+            tool_traces=[],
+            metadata_json=metadata,
+        )
+        db.add(assistant_row)
+        db.commit()
+
+        return {
+            "session_id": active_session_id,
+            "reply": assistant_reply,
+            "tool_traces": [],
+            "cart": view_cart(db, user_id),
+            "pending_confirmation": prior_pending if prior_pending else None,
+            "order_placed": False,
+            "provider": active_provider,
+            "model": active_model,
+            "usage": usage_totals,
+        }
 
     # Build OpenAI message history
     system_prompt = _build_system_prompt(profile)

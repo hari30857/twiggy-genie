@@ -6,6 +6,7 @@ must rely on this module so safety rules live in exactly one place.
 
 import hashlib
 import json
+import re
 
 from app.config import (
     ORDER_DELIVERY_FEE,
@@ -16,6 +17,96 @@ from app.schemas.user import SUPPORTED_ALLERGENS, normalize_allergens
 
 VALID_DIETS = {"veg", "jain", "eggetarian", "nonveg"}
 ALL_SEVEN_ALLERGENS = set(SUPPORTED_ALLERGENS)
+
+# Food keywords that strongly imply the presence of one of the 7 supported allergens.
+_ALLERGEN_FOOD_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "dairy": (
+        "dairy",
+        "milk",
+        "cheese",
+        "butter",
+        "paneer",
+        "curd",
+        "yogurt",
+        "cream",
+        "ghee",
+        "lassi",
+        "rasmalai",
+    ),
+    "egg": ("egg", "eggs", "omelette", "omelet", "anda"),
+    "gluten": (
+        "gluten",
+        "wheat",
+        "naan",
+        "roti",
+        "paratha",
+        "bhature",
+        "noodles",
+        "pasta",
+        "bread",
+    ),
+    "peanut": ("peanut", "peanuts", "groundnut", "groundnuts"),
+    "shellfish": ("shellfish", "prawn", "prawns", "shrimp", "crab", "lobster"),
+    "soy": ("soy", "soya", "tofu"),
+    "tree_nut": (
+        "tree nut",
+        "tree nuts",
+        "almond",
+        "almonds",
+        "cashew",
+        "cashews",
+        "walnut",
+        "walnuts",
+        "pistachio",
+        "pistachios",
+    ),
+}
+
+_AVOIDANCE_PREFIX_RE = re.compile(
+    r"(?:\bno|\bwithout|\bavoid|\bminus|\bskip|\bexcept|\bnot|"
+    r"\bdon'?t\s+(?:want|eat|like|include|add)|"
+    r"\ballergic\s+to|\ballergy\s+to|\ballergies\s+to|\ballergy|\bavoiding|"
+    r"\bfree\s+of|\bhold\s+the)\s+(?:any\s+)?(?:the\s+)?$",
+    re.IGNORECASE,
+)
+
+_AVOIDANCE_SUFFIX_RE = re.compile(
+    r"^\s*(?:-|\s)?(?:free|less|allergy|allergic)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_direct_allergen_conflict(
+    user_message: str,
+    user_allergens: list[str] | None,
+) -> list[str]:
+    """Detect allergens directly requested in the user message despite profile restrictions.
+
+    Avoidance statements such as "no peanuts", "gluten free", "without dairy",
+    or "I am allergic to soy" are intentionally ignored so safe searches proceed.
+    """
+    restricted = normalize_allergens(user_allergens)
+    if not restricted or not user_message or not user_message.strip():
+        return []
+
+    text = user_message.strip()
+    conflicts: list[str] = []
+
+    for allergen in restricted:
+        keywords = _ALLERGEN_FOOD_KEYWORDS.get(allergen, (allergen.replace("_", " "),))
+        for kw in keywords:
+            pattern = re.compile(rf"\b{re.escape(kw)}\b", re.IGNORECASE)
+            for match in pattern.finditer(text):
+                prefix = text[: match.start()]
+                suffix = text[match.end() :]
+                if _AVOIDANCE_PREFIX_RE.search(prefix):
+                    continue
+                if _AVOIDANCE_SUFFIX_RE.search(suffix):
+                    continue
+                conflicts.append(allergen)
+                break
+
+    return sorted(set(conflicts))
 
 
 def check_diet_compatibility(

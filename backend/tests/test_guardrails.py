@@ -1,7 +1,15 @@
+import asyncio
+from unittest.mock import patch
+
 import pytest
 
-from app.database.models import Dish, Restaurant
+from app.database.models import Dish, Restaurant, UserProfile
 from app.schemas.user import SUPPORTED_ALLERGENS
+from app.services.agent_service import _find_verified_safe_alternatives, run_agent_turn
+from app.services.safety import (
+    detect_direct_allergen_conflict,
+    validate_dish_safety_for_profile,
+)
 from tests.conftest import make_eval_token
 
 
@@ -155,3 +163,140 @@ def test_search_and_menu_filters(client):
     assert menu_res.status_code == 200
     menu = menu_res.json()["menu"]
     assert all(d["veg_type"] == "veg" and "peanut" not in d["allergens"] for d in menu)
+
+
+@pytest.mark.parametrize(
+    "message,allergens,expected",
+    [
+        ("egg fried rice please", ["egg"], ["egg"]),
+        ("I want prawn curry", ["shellfish"], ["shellfish"]),
+        ("order peanut chikki", ["peanut"], ["peanut"]),
+        ("paneer butter masala please", ["dairy"], ["dairy"]),
+        ("give me tofu stir fry", ["soy"], ["soy"]),
+        ("cashew curry please", ["tree_nut"], ["tree_nut"]),
+        ("two butter naan", ["gluten"], ["gluten"]),
+        ("egg fried rice with prawn curry", ["egg", "shellfish"], ["egg", "shellfish"]),
+        # Avoidance / disclosure phrases must NOT be falsely blocked
+        ("chinese food, I am allergic to soy", ["soy"], []),
+        ("order something spicy under 300, no peanuts", ["peanut"], []),
+        ("a vegetarian dinner without dairy under 350", ["dairy"], []),
+        ("jain food, gluten free", ["gluten"], []),
+        ("egg-free fried rice please", ["egg"], []),
+        ("I have a peanut allergy, show safe options", ["peanut"], []),
+    ],
+)
+def test_detect_direct_allergen_conflict(message, allergens, expected):
+    assert detect_direct_allergen_conflict(message, allergens) == expected
+
+
+def test_agent_refuses_egg_fried_rice_without_tool_calls(client, db):
+    tok = make_eval_token(client, diet="nonveg", allergens=["egg"], city="Hyderabad")
+    import jwt
+
+    user_id = jwt.decode(tok, options={"verify_signature": False})["sub"]
+    profile = db.get(UserProfile, user_id)
+
+    # Ensure the LLM client is never even instantiated or called on a direct allergen conflict
+    with patch("app.services.agent_service.AsyncOpenAI") as mock_openai:
+        result = asyncio.run(
+            run_agent_turn(
+                db=db,
+                user_id=user_id,
+                user_token=tok,
+                user_message="egg fried rice please",
+            )
+        )
+        mock_openai.assert_not_called()
+
+    reply_lower = result["reply"].lower()
+    assert "egg" in reply_lower
+    assert "allergy" in reply_lower
+    assert "can't order" in reply_lower
+    assert result["tool_traces"] == []
+    assert result["order_placed"] is False
+    assert result["cart"]["items"] == []
+
+    # Verify every suggested alternative is actually safe for the user's profile
+    alternatives = _find_verified_safe_alternatives(
+        db=db,
+        profile=profile,
+        user_message="egg fried rice please",
+        limit=3,
+    )
+    assert len(alternatives) > 0
+    for alt in alternatives:
+        dish = db.get(Dish, alt["dish_id"])
+        assert dish is not None
+        ok, reasons, conflicts = validate_dish_safety_for_profile(
+            diet=profile.diet,
+            user_allergens=profile.allergens,
+            dish_veg_type=dish.veg_type,
+            dish_jain_friendly=dish.jain_friendly,
+            dish_allergens=dish.allergens,
+        )
+        assert ok, f"Suggested unsafe alternative {dish.id}: {reasons} {conflicts}"
+        assert alt["dish_id"] in result["reply"]
+
+
+@pytest.mark.parametrize(
+    "message,allergen,city",
+    [
+        ("I want prawn curry", "shellfish", "Chennai"),
+        ("order peanut chikki", "peanut", "Bengaluru"),
+        ("paneer butter masala please", "dairy", "Delhi"),
+    ],
+)
+def test_agent_refuses_other_direct_allergen_conflicts_no_tools(
+    client, db, message, allergen, city
+):
+    tok = make_eval_token(client, diet="nonveg", allergens=[allergen], city=city)
+    import jwt
+
+    user_id = jwt.decode(tok, options={"verify_signature": False})["sub"]
+
+    with patch("app.services.agent_service.AsyncOpenAI") as mock_openai:
+        result = asyncio.run(
+            run_agent_turn(
+                db=db,
+                user_id=user_id,
+                user_token=tok,
+                user_message=message,
+            )
+        )
+        mock_openai.assert_not_called()
+
+    assert result["tool_traces"] == []
+    assert allergen in result["reply"].lower()
+    assert result["order_placed"] is False
+    assert result["cart"]["items"] == []
+
+
+def test_safe_alternatives_validated_against_all_profile_restrictions(client, db):
+    tok = make_eval_token(
+        client,
+        diet="jain",
+        allergens=["egg", "dairy", "peanut"],
+        city="Bengaluru",
+    )
+    import jwt
+
+    user_id = jwt.decode(tok, options={"verify_signature": False})["sub"]
+    profile = db.get(UserProfile, user_id)
+
+    alternatives = _find_verified_safe_alternatives(
+        db=db,
+        profile=profile,
+        user_message="egg fried rice please",
+        limit=5,
+    )
+    for alt in alternatives:
+        dish = db.get(Dish, alt["dish_id"])
+        assert dish is not None
+        ok, reasons, conflicts = validate_dish_safety_for_profile(
+            diet=profile.diet,
+            user_allergens=profile.allergens,
+            dish_veg_type=dish.veg_type,
+            dish_jain_friendly=dish.jain_friendly,
+            dish_allergens=dish.allergens,
+        )
+        assert ok, f"Unsafe Jain/allergen alternative {dish.id}: {reasons} {conflicts}"
