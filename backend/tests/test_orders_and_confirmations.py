@@ -248,59 +248,93 @@ def test_delivery_address_missing_blank_and_valid(client, db):
     assert prev_city_only.json()["detail"]["requires_delivery_address"] is True
     assert "city-only" in prev_city_only.json()["detail"]["error"].lower()
 
-    # 3b. Missing PIN code
-    assert (
-        client.put(
-            "/api/profile",
-            headers=h_blank,
-            json=_valid_bengaluru_addr(pincode=None),
-        ).status_code
-        == 200
-    )
-    prev_no_pin = client.post("/api/orders/preview", headers=h_blank, json={})
-    assert prev_no_pin.status_code == 400
-    assert "pin code" in prev_no_pin.json()["detail"]["error"].lower()
+    # 3b. Missing PIN code and invalid PIN code
+    for bad_pin in (None, "5600", "56003A"):
+        assert (
+            client.put(
+                "/api/profile",
+                headers=h_blank,
+                json=_valid_bengaluru_addr(pincode=bad_pin),
+            ).status_code
+            == 200
+        )
+        prev_bad_pin = client.post("/api/orders/preview", headers=h_blank, json={})
+        assert prev_bad_pin.status_code == 400
+        assert "pin code" in prev_bad_pin.json()["detail"]["error"].lower()
 
-    # 3c. Missing street AND locality
+    # 3c. Missing street
     assert (
         client.put(
             "/api/profile",
             headers=h_blank,
-            json=_valid_bengaluru_addr(street=None, locality=None),
+            json=_valid_bengaluru_addr(street=None),
         ).status_code
         == 200
     )
     prev_no_street = client.post("/api/orders/preview", headers=h_blank, json={})
     assert prev_no_street.status_code == 400
-    assert "street or locality" in prev_no_street.json()["detail"]["error"].lower()
+    assert "street" in prev_no_street.json()["detail"]["error"].lower()
 
-    # 3d. Missing coordinates
+    # 3d. Missing locality
     assert (
         client.put(
             "/api/profile",
             headers=h_blank,
-            json=_valid_bengaluru_addr(lat=None, lng=None),
+            json=_valid_bengaluru_addr(locality=None),
         ).status_code
         == 200
     )
-    prev_no_coords = client.post("/api/orders/preview", headers=h_blank, json={})
-    assert prev_no_coords.status_code == 400
-    assert "coordinates" in prev_no_coords.json()["detail"]["error"].lower()
+    prev_no_locality = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_no_locality.status_code == 400
+    assert "locality" in prev_no_locality.json()["detail"]["error"].lower()
 
-    # 3e. Missing Google Place ID
+    # 3e. Missing state
     assert (
         client.put(
             "/api/profile",
             headers=h_blank,
-            json=_valid_bengaluru_addr(place_id=None),
+            json=_valid_bengaluru_addr(state=None),
         ).status_code
         == 200
     )
-    prev_no_place = client.post("/api/orders/preview", headers=h_blank, json={})
-    assert prev_no_place.status_code == 400
-    assert "place id" in prev_no_place.json()["detail"]["error"].lower()
+    prev_no_state = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_no_state.status_code == 400
+    assert "state" in prev_no_state.json()["detail"]["error"].lower()
 
-    # 4. Save valid structured address via existing profile API -> preview returns complete saved address
+    # 3f. Only one coordinate supplied rejected
+    assert (
+        client.put(
+            "/api/profile",
+            headers=h_blank,
+            json=_valid_bengaluru_addr(lat=12.9716, lng=None),
+        ).status_code
+        == 200
+    )
+    prev_half_coords = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_half_coords.status_code == 400
+    assert "both latitude and longitude" in prev_half_coords.json()["detail"]["error"].lower()
+
+    # 3g. Complete manual address accepted WITHOUT coordinates or Google Place ID
+    manual_payload = _valid_bengaluru_addr(
+        address="Ravi Kumar, No. 45, 5th Cross, Indiranagar, Bengaluru, Karnataka - 560038, India",
+        street="No. 45, 5th Cross",
+        locality="Indiranagar",
+        state="Karnataka",
+        pincode="560038",
+        lat=None,
+        lng=None,
+        place_id=None,
+    )
+    upd_manual = client.put("/api/profile", headers=h_blank, json=manual_payload)
+    assert upd_manual.status_code == 200
+    assert upd_manual.json()["address_lat"] is None
+    assert upd_manual.json()["address_lng"] is None
+    assert upd_manual.json()["google_place_id"] is None
+    prev_manual = client.post("/api/orders/preview", headers=h_blank, json={})
+    assert prev_manual.status_code == 200
+    assert prev_manual.json()["delivery_address"] == manual_payload["address"]
+
+    # 4. Save valid Google-verified structured address via profile API -> preview returns complete saved address
     valid_payload = _valid_bengaluru_addr(
         address="Flat 4B, Lotus Residency, Road No. 12, Indiranagar, Bengaluru, Karnataka 560038, India",
         street="Flat 4B, Lotus Residency, Road No. 12",
@@ -355,3 +389,52 @@ def test_delivery_address_missing_blank_and_valid(client, db):
     place_bad_conf = client.post("/api/orders", headers=h_blank, json={"confirmation_id": cid2})
     assert place_bad_conf.status_code == 400
     assert place_bad_conf.json()["detail"]["requires_delivery_address"] is True
+
+
+def test_validate_profile_delivery_address_rejects_missing_city_and_invalid_coords():
+    from types import SimpleNamespace
+    from app.services.safety import validate_profile_delivery_address
+
+    def _prof(**overrides):
+        base = {
+            "address": "No. 45, 5th Cross, Indiranagar, Bengaluru, Karnataka - 560038",
+            "address_street": "No. 45, 5th Cross",
+            "address_locality": "Indiranagar",
+            "city": "Bengaluru",
+            "address_state": "Karnataka",
+            "address_pincode": "560038",
+            "address_lat": None,
+            "address_lng": None,
+            "google_place_id": None,
+        }
+        base.update(overrides)
+        return SimpleNamespace(**base)
+
+    # Valid manual address without coords or Place ID
+    ok, addr, err = validate_profile_delivery_address(_prof())
+    assert ok is True and addr and err is None
+
+    # Missing city
+    ok, _, err = validate_profile_delivery_address(_prof(city="   "))
+    assert ok is False and "city" in (err or "").lower()
+
+    # Only one coordinate supplied
+    for lat, lng in ((12.97, None), (None, 77.64)):
+        ok, _, err = validate_profile_delivery_address(_prof(address_lat=lat, address_lng=lng))
+        assert ok is False and "both latitude and longitude" in (err or "").lower()
+
+    # Boolean, non-finite, string, and out-of-range coordinates rejected
+    for lat, lng in (
+        (True, 77.64),
+        (12.97, False),
+        (float("nan"), 77.64),
+        (12.97, float("inf")),
+        (float("-inf"), 77.64),
+        ("12.97", 77.64),
+        (91.0, 77.64),
+        (-91.0, 77.64),
+        (12.97, 181.0),
+        (12.97, -181.0),
+    ):
+        ok, _, err = validate_profile_delivery_address(_prof(address_lat=lat, address_lng=lng))
+        assert ok is False and "coordinates" in (err or "").lower()

@@ -21,7 +21,7 @@ const SUGGESTED_PROMPTS = [
 ];
 
 export function ChatWorkspace() {
-  const { token, profile, sessionId, setSessionId, setCart } = useAuth();
+  const { isAuthenticated, profile, sessionId, setSessionId, setCart } = useAuth();
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [traces, setTraces] = useState<ToolTrace[]>([]);
   const [pendingConfirmation, setPendingConfirmation] =
@@ -32,9 +32,9 @@ export function ChatWorkspace() {
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!token || !sessionId) return;
+    if (!isAuthenticated || !sessionId) return;
     api
-      .getChatHistory(token, sessionId)
+      .getChatHistory(sessionId)
       .then((res) => {
         const mapped: UIMessage[] = res.messages.map((m) => ({
           id: m.id,
@@ -57,7 +57,7 @@ export function ChatWorkspace() {
       .catch(() => {
         // Fresh session fallback
       });
-  }, [token, sessionId]);
+  }, [isAuthenticated, sessionId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -65,7 +65,7 @@ export function ChatWorkspace() {
 
   const sendMessage = async (textToSend?: string) => {
     const content = (textToSend ?? input).trim();
-    if (!token || !content || sending) return;
+    if (!isAuthenticated || !content || sending) return;
 
     setError(null);
     setInput("");
@@ -79,7 +79,7 @@ export function ChatWorkspace() {
     setSending(true);
 
     try {
-      const res = await api.sendChat(token, content, sessionId);
+      const res = await api.sendChat(content, sessionId);
       setSessionId(res.session_id);
       setCart(res.cart);
       setPendingConfirmation(res.pending_confirmation);

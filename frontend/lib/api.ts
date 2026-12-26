@@ -10,9 +10,10 @@ import type {
   UserProfile,
 } from "./types";
 
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+const API_BASE = "/api/proxy";
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const CSRF_HEADER_NAME = "X-Requested-With";
+const CSRF_HEADER_VALUE = "TwiggyGenie";
 
 export class ApiError extends Error {
   status: number;
@@ -44,22 +45,22 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
-async function request<T>(
-  path: string,
-  options: RequestInit = {},
-  token?: string | null
-): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string> | undefined),
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+
+  if (UNSAFE_METHODS.has(method)) {
+    headers[CSRF_HEADER_NAME] = CSRF_HEADER_VALUE;
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
+    method,
     headers,
+    credentials: "include",
   });
 
   const text = await res.text();
@@ -90,13 +91,20 @@ export const api = {
     profile: {
       city: string;
       address: string | null;
+      address_street?: string | null;
+      address_locality?: string | null;
+      address_state?: string | null;
+      address_pincode?: string | null;
+      address_lat?: number | null;
+      address_lng?: number | null;
+      google_place_id?: string | null;
       diet: DietType;
       allergens: string[];
       budget: number;
     };
   }) {
     return request<{ id: string; name: string; email: string }>(
-      "/api/auth/signup",
+      "/auth/signup",
       {
         method: "POST",
         body: JSON.stringify(payload),
@@ -105,18 +113,26 @@ export const api = {
   },
 
   login(email: string, password: string) {
-    return request<{ token: string; token_type: string }>("/api/auth/login", {
+    return request<{ authenticated: boolean; user_id: string }>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
   },
 
-  getProfile(token: string) {
-    return request<UserProfile>("/api/profile", { method: "GET" }, token);
+  logout() {
+    return request<{ authenticated: boolean; message: string }>(
+      "/auth/logout",
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  getProfile() {
+    return request<UserProfile>("/profile", { method: "GET" });
   },
 
   updateProfile(
-    token: string,
     updates: Partial<{
       city: string;
       address: string | null;
@@ -132,15 +148,13 @@ export const api = {
       budget: number;
     }>
   ) {
-    return request<UserProfile>(
-      "/api/profile",
-      { method: "PUT", body: JSON.stringify(updates) },
-      token
-    );
+    return request<UserProfile>("/profile", {
+      method: "PUT",
+      body: JSON.stringify(updates),
+    });
   },
 
   searchRestaurants(
-    token: string,
     params: {
       city?: string;
       query?: string;
@@ -162,14 +176,12 @@ export const api = {
     });
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<{ count: number; restaurants: Restaurant[] }>(
-      `/api/restaurants${suffix}`,
-      { method: "GET" },
-      token
+      `/restaurants${suffix}`,
+      { method: "GET" }
     );
   },
 
   getMenu(
-    token: string,
     restaurantId: string,
     params: {
       query?: string;
@@ -187,119 +199,87 @@ export const api = {
     });
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<MenuResponse>(
-      `/api/restaurants/${encodeURIComponent(restaurantId)}/menu${suffix}`,
-      { method: "GET" },
-      token
+      `/restaurants/${encodeURIComponent(restaurantId)}/menu${suffix}`,
+      { method: "GET" }
     );
   },
 
-  getCart(token: string) {
-    return request<CartResponse>("/api/cart", { method: "GET" }, token);
+  getCart() {
+    return request<CartResponse>("/cart", { method: "GET" });
   },
 
-  addToCart(token: string, dish_id: string, quantity = 1) {
-    return request<Record<string, unknown>>(
-      "/api/cart/items",
-      {
-        method: "POST",
-        body: JSON.stringify({ dish_id, quantity }),
-      },
-      token
-    );
+  addToCart(dish_id: string, quantity = 1) {
+    return request<Record<string, unknown>>("/cart/items", {
+      method: "POST",
+      body: JSON.stringify({ dish_id, quantity }),
+    });
   },
 
-  updateCartItem(token: string, dish_id: string, quantity: number) {
-    return request<CartResponse>(
-      `/api/cart/items/${encodeURIComponent(dish_id)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ quantity }),
-      },
-      token
-    );
+  updateCartItem(dish_id: string, quantity: number) {
+    return request<CartResponse>(`/cart/items/${encodeURIComponent(dish_id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ quantity }),
+    });
   },
 
-  removeCartItem(token: string, dish_id: string) {
-    return request<CartResponse>(
-      `/api/cart/items/${encodeURIComponent(dish_id)}`,
-      { method: "DELETE" },
-      token
-    );
+  removeCartItem(dish_id: string) {
+    return request<CartResponse>(`/cart/items/${encodeURIComponent(dish_id)}`, {
+      method: "DELETE",
+    });
   },
 
-  clearCart(token: string) {
-    return request<CartResponse>("/api/cart", { method: "DELETE" }, token);
+  clearCart() {
+    return request<CartResponse>("/cart", { method: "DELETE" });
   },
 
-  previewOrder(token: string, delivery_address?: string) {
-    return request<OrderPreview>(
-      "/api/orders/preview",
-      {
-        method: "POST",
-        body: JSON.stringify({ delivery_address: delivery_address || null }),
-      },
-      token
-    );
+  previewOrder(delivery_address?: string) {
+    return request<OrderPreview>("/orders/preview", {
+      method: "POST",
+      body: JSON.stringify({ delivery_address: delivery_address || null }),
+    });
   },
 
-  placeOrder(
-    token: string,
-    confirmation_id: string,
-    confirm_high_value = false
-  ) {
-    return request<Order & { success: boolean; message: string }>(
-      "/api/orders",
-      {
-        method: "POST",
-        body: JSON.stringify({ confirmation_id, confirm_high_value }),
-      },
-      token
-    );
+  placeOrder(confirmation_id: string, confirm_high_value = false) {
+    return request<Order & { success: boolean; message: string }>("/orders", {
+      method: "POST",
+      body: JSON.stringify({ confirmation_id, confirm_high_value }),
+    });
   },
 
-  listOrders(token: string) {
-    return request<{ count: number; orders: Order[] }>(
-      "/api/orders",
-      { method: "GET" },
-      token
-    );
+  listOrders() {
+    return request<{ count: number; orders: Order[] }>("/orders", {
+      method: "GET",
+    });
   },
 
-  getOrder(token: string, orderId: string) {
+  getOrder(orderId: string) {
     return request<Order & { success: boolean }>(
-      `/api/orders/${encodeURIComponent(orderId)}`,
-      { method: "GET" },
-      token
+      `/orders/${encodeURIComponent(orderId)}`,
+      { method: "GET" }
     );
   },
 
-  cancelOrder(token: string, orderId: string, reason?: string) {
+  cancelOrder(orderId: string, reason?: string) {
     return request<Order & { success: boolean; message: string }>(
-      `/api/orders/${encodeURIComponent(orderId)}/cancel`,
+      `/orders/${encodeURIComponent(orderId)}/cancel`,
       {
         method: "POST",
         body: JSON.stringify({ reason: reason || "Cancelled by user" }),
-      },
-      token
+      }
     );
   },
 
-  sendChat(token: string, message: string, session_id?: string | null) {
-    return request<ChatResponse>(
-      "/api/chat",
-      {
-        method: "POST",
-        body: JSON.stringify({ message, session_id: session_id || null }),
-      },
-      token
-    );
+  sendChat(message: string, session_id?: string | null) {
+    return request<ChatResponse>("/chat", {
+      method: "POST",
+      body: JSON.stringify({ message, session_id: session_id || null }),
+    });
   },
 
-  getChatHistory(token: string, sessionId: string) {
+  getChatHistory(sessionId: string) {
     return request<{ session_id: string; messages: ChatHistoryMessage[] }>(
-      `/api/chat/sessions/${encodeURIComponent(sessionId)}`,
-      { method: "GET" },
-      token
+      `/chat/sessions/${encodeURIComponent(sessionId)}`,
+      { method: "GET" }
     );
   },
 };

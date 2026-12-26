@@ -2,6 +2,7 @@ import anyio
 from jwt import PyJWTError
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
+from app.config import MCP_RESOURCE_URL
 from app.database.connection import SessionLocal
 from app.database.models import User
 from app.services.auth_service import decode_access_token
@@ -23,7 +24,7 @@ class JWTTokenVerifier(TokenVerifier):
             return None
 
         try:
-            payload = decode_access_token(token.strip())
+            payload = decode_access_token(token.strip(), audience=MCP_RESOURCE_URL)
         except PyJWTError:
             return None
         except Exception:
@@ -44,6 +45,7 @@ class JWTTokenVerifier(TokenVerifier):
             client_id="twiggy-genie-client",
             scopes=["mcp"],
             expires_at=int(expires_at) if expires_at is not None else None,
+            resource=MCP_RESOURCE_URL,
             subject=user_id,
             claims=payload,
         )

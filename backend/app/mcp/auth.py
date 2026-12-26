@@ -2,6 +2,7 @@ from jwt import PyJWTError
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context
 
+from app.config import MCP_RESOURCE_URL
 from app.services.auth_service import decode_access_token
 
 
@@ -34,7 +35,7 @@ def get_authenticated_user_id(ctx: Context | None) -> str:
         raise ValueError("Bearer token is missing.")
 
     try:
-        payload = decode_access_token(token)
+        payload = decode_access_token(token, audience=MCP_RESOURCE_URL)
     except PyJWTError as exc:
         raise ValueError("Invalid or expired authentication token.") from exc
 

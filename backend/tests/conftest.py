@@ -1,4 +1,6 @@
 import json
+import os
+import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -78,8 +80,21 @@ def test_engine_and_session():
         mcp_cart_tools.SessionLocal = TestingSessionLocal
         mcp_order_tools.SessionLocal = TestingSessionLocal
 
+        orig_eval_enabled = os.environ.get("ENABLE_EVAL_ENDPOINT")
+        orig_eval_key = os.environ.get("EVAL_API_KEY")
+        os.environ["ENABLE_EVAL_ENDPOINT"] = "true"
+        os.environ["EVAL_API_KEY"] = secrets.token_urlsafe(32)
+
         yield engine, TestingSessionLocal
 
+        if orig_eval_enabled is None:
+            os.environ.pop("ENABLE_EVAL_ENDPOINT", None)
+        else:
+            os.environ["ENABLE_EVAL_ENDPOINT"] = orig_eval_enabled
+        if orig_eval_key is None:
+            os.environ.pop("EVAL_API_KEY", None)
+        else:
+            os.environ["EVAL_API_KEY"] = orig_eval_key
         app.dependency_overrides.clear()
         db_conn.SessionLocal = orig_conn_sl
         mcp_token_verifier.SessionLocal = orig_tv_sl
@@ -98,6 +113,15 @@ def db(test_engine_and_session):
     finally:
         session.rollback()
         session.close()
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    from app.services.rate_limit import rate_limiter
+
+    rate_limiter.reset()
+    yield
+    rate_limiter.reset()
 
 
 @pytest.fixture(scope="session")
@@ -143,6 +167,10 @@ def make_eval_token(
         payload["address_lng"] = address_lng
     if google_place_id is not None:
         payload["google_place_id"] = google_place_id
-    resp = client.post("/api/eval/token", json=payload)
+    resp = client.post(
+        "/api/eval/token",
+        json=payload,
+        headers={"X-Eval-Key": os.environ["EVAL_API_KEY"]},
+    )
     assert resp.status_code == 200, resp.text
     return resp.json()["token"]

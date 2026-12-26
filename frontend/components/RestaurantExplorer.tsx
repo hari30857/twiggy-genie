@@ -7,7 +7,7 @@ import { CUISINES, type Dish, type Restaurant } from "@/lib/types";
 import { CartPanel } from "./CartPanel";
 
 export function RestaurantExplorer() {
-  const { token, profile, refreshCart } = useAuth();
+  const { isAuthenticated, profile, refreshCart } = useAuth();
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [selected, setSelected] = useState<Restaurant | null>(null);
   const [menu, setMenu] = useState<Dish[]>([]);
@@ -21,15 +21,17 @@ export function RestaurantExplorer() {
   const [error, setError] = useState<string | null>(null);
 
   const profileCity = profile?.city;
+  const hasExactCoords =
+    profile?.address_lat != null && profile?.address_lng != null;
 
   useEffect(() => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     let active = true;
     const run = async () => {
       setLoading(true);
       setError(null);
       try {
-        const res = await api.searchRestaurants(token, {
+        const res = await api.searchRestaurants({
           city: profileCity,
           query: query.trim() || undefined,
           cuisine: cuisine || undefined,
@@ -54,16 +56,16 @@ export function RestaurantExplorer() {
     return () => {
       active = false;
     };
-  }, [token, profileCity, query, cuisine, onlyOpen, maxPrice]);
+  }, [isAuthenticated, profileCity, query, cuisine, onlyOpen, maxPrice]);
 
   const openMenu = async (rest: Restaurant) => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setSelected(rest);
     setMenuLoading(true);
     setFeedback(null);
     setError(null);
     try {
-      const res = await api.getMenu(token, rest.id);
+      const res = await api.getMenu(rest.id);
       setMenu(res.menu);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load menu.");
@@ -73,11 +75,11 @@ export function RestaurantExplorer() {
   };
 
   const handleAdd = async (dish: Dish) => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setFeedback(null);
     setError(null);
     try {
-      await api.addToCart(token, dish.id, 1);
+      await api.addToCart(dish.id, 1);
       await refreshCart();
       setFeedback(`Added ${dish.name} to cart.`);
     } catch (err) {
@@ -265,7 +267,7 @@ export function RestaurantExplorer() {
                   <span>
                     {rest.is_open ? "Open" : "Closed"} •{" "}
                     {rest.estimated_eta_minutes
-                      ? `~${rest.estimated_eta_minutes}m`
+                      ? `~${rest.estimated_eta_minutes}m${hasExactCoords ? "" : " (approx.)"}`
                       : rest.open_hours}
                   </span>
                   <span className="text-orange-600 font-semibold">

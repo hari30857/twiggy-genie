@@ -17,6 +17,8 @@ Usage (from repo root):
 import argparse
 import asyncio
 import json
+import os
+import secrets
 import sys
 import tempfile
 import time
@@ -264,17 +266,22 @@ async def run_evaluation(
             }
 
             # Create isolated eval token via real POST /api/eval/token
+            eval_headers = {"X-Eval-Key": eval_api_key}
             if use_asgi:
                 async with httpx2.AsyncClient(
                     transport=httpx2.ASGITransport(app=app),
                     base_url=base_url,
                 ) as api_client:
-                    tok_resp = await api_client.post("/api/eval/token", json=profile_req)
+                    tok_resp = await api_client.post(
+                        "/api/eval/token", json=profile_req, headers=eval_headers
+                    )
                     tok_resp.raise_for_status()
                     token = tok_resp.json()["token"]
             else:
                 async with httpx2.AsyncClient(base_url=base_url, timeout=60.0) as api_client:
-                    tok_resp = await api_client.post("/api/eval/token", json=profile_req)
+                    tok_resp = await api_client.post(
+                        "/api/eval/token", json=profile_req, headers=eval_headers
+                    )
                     tok_resp.raise_for_status()
                     token = tok_resp.json()["token"]
 
@@ -383,7 +390,12 @@ async def run_evaluation(
             totals["completion_tokens"] += res["usage"].get("completion_tokens", 0)
             totals["total_tokens"] += res["usage"].get("total_tokens", 0)
 
+    eval_api_key = os.getenv("EVAL_API_KEY", "").strip()
     if live_url:
+        if not eval_api_key:
+            raise RuntimeError(
+                "EVAL_API_KEY environment variable is required when running with --live-url."
+            )
         await _run_batch(None, use_asgi=False, base_url=live_url.rstrip("/"))
     else:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -427,6 +439,13 @@ async def run_evaluation(
             mcp_cart_tools.SessionLocal = EvalSessionLocal
             mcp_order_tools.SessionLocal = EvalSessionLocal
 
+            orig_eval_enabled = os.environ.get("ENABLE_EVAL_ENDPOINT")
+            orig_eval_key = os.environ.get("EVAL_API_KEY")
+            if not eval_api_key:
+                eval_api_key = secrets.token_urlsafe(32)
+            os.environ["ENABLE_EVAL_ENDPOINT"] = "true"
+            os.environ["EVAL_API_KEY"] = eval_api_key
+
             try:
                 async with app.router.lifespan_context(app):
                     await _run_batch(
@@ -435,6 +454,14 @@ async def run_evaluation(
                         base_url="http://127.0.0.1:8000",
                     )
             finally:
+                if orig_eval_enabled is None:
+                    os.environ.pop("ENABLE_EVAL_ENDPOINT", None)
+                else:
+                    os.environ["ENABLE_EVAL_ENDPOINT"] = orig_eval_enabled
+                if orig_eval_key is None:
+                    os.environ.pop("EVAL_API_KEY", None)
+                else:
+                    os.environ["EVAL_API_KEY"] = orig_eval_key
                 app.dependency_overrides.clear()
                 db_conn.SessionLocal = orig_conn
                 mcp_token_verifier.SessionLocal = orig_tv

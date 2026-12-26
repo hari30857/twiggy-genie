@@ -6,16 +6,16 @@ import { useAuth } from "@/lib/auth-context";
 import type { Order } from "@/lib/types";
 
 export function OrderTracker() {
-  const { token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     try {
-      const res = await api.listOrders(token);
+      const res = await api.listOrders();
       setOrders(res.orders);
     } catch (err) {
       setError(
@@ -24,14 +24,14 @@ export function OrderTracker() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     let active = true;
     const fetchOnce = async () => {
       try {
-        const res = await api.listOrders(token);
+        const res = await api.listOrders();
         if (active) {
           setOrders(res.orders);
           setError(null);
@@ -52,14 +52,14 @@ export function OrderTracker() {
       active = false;
       clearInterval(timer);
     };
-  }, [token]);
+  }, [isAuthenticated]);
 
   const handleCancel = async (orderId: string) => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setError(null);
     setBusyId(orderId);
     try {
-      await api.cancelOrder(token, orderId, "Cancelled by user in web app");
+      await api.cancelOrder(orderId, "Cancelled by user in web app");
       await loadOrders();
     } catch (err) {
       setError(

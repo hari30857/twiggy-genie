@@ -1,5 +1,6 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from openai import APIConnectionError, APIError, RateLimitError
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -8,10 +9,13 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.database.models import ChatMessage
 from app.services.agent_service import run_agent_turn
+from app.services.auth_service import create_mcp_access_token
+from app.services.rate_limit import rate_limit_by_user
 from app.services.security import get_current_user
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/chat", tags=["Genie AI Agent"])
-bearer_scheme = HTTPBearer()
 
 
 class ChatRequest(BaseModel):
@@ -19,49 +23,53 @@ class ChatRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=64)
 
 
-@router.post("")
+@router.post(
+    "",
+    dependencies=[Depends(rate_limit_by_user("chat_send", limit=20, window_seconds=60))],
+)
 async def send_chat_message(
     data: ChatRequest,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    mcp_token = create_mcp_access_token(user.id)
     try:
         return await run_agent_turn(
             db=db,
             user_id=user.id,
-            user_token=credentials.credentials,
+            user_token=mcp_token,
             user_message=data.message.strip(),
             session_id=data.session_id,
         )
-    except APIConnectionError as exc:
+    except APIConnectionError:
+        logger.warning("LLM provider connection error in /api/chat", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Could not reach the configured LLM provider. If using local Ollama, "
-                "ensure Ollama is installed and running (`ollama serve`). "
-                f"Details: {exc.message}"
-            ),
+            detail="The AI assistant is temporarily unavailable. Please try again shortly.",
         )
-    except RateLimitError as exc:
+    except RateLimitError:
+        logger.warning("LLM provider rate limit reached in /api/chat", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"LLM provider rate/quota limit reached: {exc.message}",
+            detail="The AI assistant is currently busy. Please wait a moment and try again.",
         )
-    except APIError as exc:
+    except APIError:
+        logger.warning("LLM provider API error in /api/chat", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"LLM provider error: {exc.message}",
+            detail="The AI assistant encountered an upstream error. Please try again.",
         )
-    except RuntimeError as exc:
+    except RuntimeError:
+        logger.warning("Runtime error in /api/chat", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="The AI assistant is temporarily unavailable. Please try again shortly.",
         )
-    except ValueError as exc:
+    except ValueError:
+        logger.warning("Validation/value error in /api/chat", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail="Could not process the chat request. Please check your message and try again.",
         )
 
 

@@ -1,6 +1,8 @@
+import os
+import secrets
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -8,6 +10,7 @@ from app.database.connection import get_db
 from app.database.models import User, UserProfile
 from app.schemas.user import DietType, normalize_allergens
 from app.services.auth_service import create_access_token, hash_password
+from app.services.rate_limit import rate_limit_by_ip
 
 router = APIRouter(prefix="/api/eval", tags=["Evaluation"])
 
@@ -40,7 +43,43 @@ class EvalProfile(BaseModel):
         return normalize_allergens(value)
 
 
-@router.post("/token")
+def _verify_eval_access(
+    x_eval_key: str | None = Header(default=None, alias="X-Eval-Key"),
+) -> None:
+    """Require explicit opt-in flag and matching X-Eval-Key header (fail closed)."""
+    enabled = os.getenv("ENABLE_EVAL_ENDPOINT", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    if not enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Evaluation endpoint is disabled.",
+        )
+
+    expected_key = os.getenv("EVAL_API_KEY", "").strip()
+    if not expected_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Evaluation endpoint is not configured.",
+        )
+
+    provided_key = (x_eval_key or "").strip()
+    if not provided_key or not secrets.compare_digest(provided_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing evaluation API key.",
+        )
+
+
+@router.post(
+    "/token",
+    dependencies=[
+        Depends(rate_limit_by_ip("eval_token", limit=60, window_seconds=60)),
+        Depends(_verify_eval_access),
+    ],
+)
 def create_eval_token(
     profile: EvalProfile,
     db: Session = Depends(get_db),

@@ -6,6 +6,7 @@ must rely on this module so safety rules live in exactly one place.
 
 import hashlib
 import json
+import math
 import re
 
 from app.config import (
@@ -186,14 +187,21 @@ def validate_delivery_address(
 def validate_profile_delivery_address(
     profile,
 ) -> tuple[bool, str | None, str | None]:
-    """Strictly validate completeness of a saved profile delivery address.
+    """Validate completeness of a saved profile delivery address.
 
-    Enforces:
+    Enforces (for both manual and autocomplete addresses):
     - non-blank formatted address (not city-only)
-    - street or locality present
-    - valid 6-digit Indian PIN code
-    - latitude and longitude present and within valid bounds
-    - Google Place ID present
+    - house/flat number & street (address_street) present
+    - area/locality (address_locality) present
+    - city present
+    - state (address_state) present
+    - valid 6-digit Indian PIN code (address_pincode)
+
+    Optional fields (never fabricated):
+    - Google Place ID (google_place_id)
+    - latitude and longitude (address_lat, address_lng): may both be None,
+      but if either is supplied, both must be present as finite numeric values
+      within valid geographical ranges (booleans rejected).
 
     Returns (is_valid, cleaned_formatted_address, error_message).
     """
@@ -203,11 +211,14 @@ def validate_profile_delivery_address(
             False,
             None,
             "A complete delivery address is required before placing an order. "
-            "Please select and save your delivery address in your profile.",
+            "Please save your delivery address in your profile.",
         )
 
-    city = (getattr(profile, "city", None) or "").strip().lower()
-    state = (getattr(profile, "address_state", None) or "").strip().lower()
+    city_raw = (getattr(profile, "city", None) or "").strip()
+    city = city_raw.lower()
+    state_raw = (getattr(profile, "address_state", None) or "").strip()
+    state = state_raw.lower()
+
     normalized_addr = re.sub(r"[,\s]+", " ", formatted.lower()).strip()
     city_only_candidates = {city} if city else set()
     if city and state:
@@ -220,17 +231,41 @@ def validate_profile_delivery_address(
             False,
             None,
             "City-only delivery addresses are not allowed. "
-            "Please select a complete street address with PIN code in your profile.",
+            "Please enter a complete street address with PIN code in your profile.",
         )
 
     street = (getattr(profile, "address_street", None) or "").strip()
-    locality = (getattr(profile, "address_locality", None) or "").strip()
-    if not street and not locality:
+    if not street:
         return (
             False,
             None,
-            "Delivery address is incomplete: missing street or locality. "
-            "Please select a complete address from autocomplete in your profile.",
+            "Delivery address is incomplete: house/flat number and street are required. "
+            "Please update your delivery address in your profile.",
+        )
+
+    locality = (getattr(profile, "address_locality", None) or "").strip()
+    if not locality:
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: area/locality is required. "
+            "Please update your delivery address in your profile.",
+        )
+
+    if not city_raw:
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: city is required. "
+            "Please update your delivery address in your profile.",
+        )
+
+    if not state_raw:
+        return (
+            False,
+            None,
+            "Delivery address is incomplete: state is required. "
+            "Please update your delivery address in your profile.",
         )
 
     pincode = (getattr(profile, "address_pincode", None) or "").strip()
@@ -239,36 +274,35 @@ def validate_profile_delivery_address(
             False,
             None,
             "Delivery address is incomplete: a valid 6-digit PIN code is required. "
-            "Please select a complete address from autocomplete in your profile.",
+            "Please update your delivery address in your profile.",
         )
 
     lat = getattr(profile, "address_lat", None)
     lng = getattr(profile, "address_lng", None)
-    if (
-        lat is None
-        or lng is None
-        or not isinstance(lat, (int, float))
-        or not isinstance(lng, (int, float))
-        or isinstance(lat, bool)
-        or isinstance(lng, bool)
-        or not (-90 <= lat <= 90)
-        or not (-180 <= lng <= 180)
-    ):
+    if (lat is None) != (lng is None):
         return (
             False,
             None,
-            "Delivery address is incomplete: valid map coordinates are required. "
-            "Please select your address using Google Places autocomplete in your profile.",
+            "Delivery address is incomplete: both latitude and longitude must be provided together.",
         )
 
-    place_id = (getattr(profile, "google_place_id", None) or "").strip()
-    if not place_id:
-        return (
-            False,
-            None,
-            "Delivery address is incomplete: Google Place ID is missing. "
-            "Please select your address using Google Places autocomplete in your profile.",
-        )
+    if lat is not None and lng is not None:
+        if (
+            isinstance(lat, bool)
+            or isinstance(lng, bool)
+            or not isinstance(lat, (int, float))
+            or not isinstance(lng, (int, float))
+            or not math.isfinite(lat)
+            or not math.isfinite(lng)
+            or not (-90 <= lat <= 90)
+            or not (-180 <= lng <= 180)
+        ):
+            return (
+                False,
+                None,
+                "Delivery address contains invalid map coordinates. "
+                "Latitude must be between -90 and 90 and longitude between -180 and 180.",
+            )
 
     return True, formatted, None
 

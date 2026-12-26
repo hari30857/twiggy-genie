@@ -5,35 +5,37 @@ import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { OrderPreview } from "@/lib/types";
-import { isStructuredAddressComplete } from "./GoogleAddressPicker";
+import { isStructuredAddressComplete } from "./ManualAddressForm";
 import { OrderPreviewModal } from "./OrderPreviewModal";
 
 export function CartPanel() {
-  const { token, cart, setCart, profile } = useAuth();
+  const { isAuthenticated, cart, setCart, profile } = useAuth();
   const [busyDish, setBusyDish] = useState<string | null>(null);
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [needsAddress, setNeedsAddress] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const hasExactCoords =
+    profile?.address_lat != null && profile?.address_lng != null;
+
   const addressCheck = profile
     ? isStructuredAddressComplete({
         address: profile.address,
         address_street: profile.address_street ?? null,
         address_locality: profile.address_locality ?? null,
+        address_state: profile.address_state ?? null,
         address_pincode: profile.address_pincode ?? null,
-        address_lat: profile.address_lat ?? null,
-        address_lng: profile.address_lng ?? null,
-        google_place_id: profile.google_place_id ?? null,
+        city: profile.city,
       })
     : { valid: false, missing: ["saved delivery address"] };
 
   const handleQty = async (dishId: string, nextQty: number) => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setError(null);
     setBusyDish(dishId);
     try {
-      const updated = await api.updateCartItem(token, dishId, nextQty);
+      const updated = await api.updateCartItem(dishId, nextQty);
       setCart(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update cart.");
@@ -43,10 +45,10 @@ export function CartPanel() {
   };
 
   const handleClear = async () => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setError(null);
     try {
-      const updated = await api.clearCart(token);
+      const updated = await api.clearCart();
       setCart(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not clear cart.");
@@ -54,7 +56,7 @@ export function CartPanel() {
   };
 
   const handlePreview = async () => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setError(null);
     if (!addressCheck.valid) {
       setNeedsAddress(true);
@@ -65,7 +67,7 @@ export function CartPanel() {
     }
     setPreviewLoading(true);
     try {
-      const res = await api.previewOrder(token, profile?.address || undefined);
+      const res = await api.previewOrder(profile?.address || undefined);
       setNeedsAddress(false);
       setPreview(res);
     } catch (err) {
@@ -116,7 +118,9 @@ export function CartPanel() {
               </div>
               <div className="text-stone-600">
                 {cart.restaurant.city} • {cart.restaurant.cuisine}
-                {cart.eta_minutes ? ` • ETA ~${cart.eta_minutes}m` : ""}
+                {cart.eta_minutes
+                  ? ` • ETA ~${cart.eta_minutes}m${hasExactCoords ? "" : " (approx.)"}`
+                  : ""}
               </div>
             </div>
           )}
@@ -215,9 +219,11 @@ export function CartPanel() {
                 Complete Delivery Address Required
               </div>
               <p className="text-[11px] text-amber-900">
-                Select your complete delivery address with PIN code using Google
-                Places Autocomplete in your Profile before previewing or placing
-                an order.
+                Please enter your complete delivery address in your Profile
+                {addressCheck.missing.length > 0
+                  ? ` (missing: ${addressCheck.missing.join(", ")})`
+                  : ""}{" "}
+                before previewing or placing an order.
               </p>
               <Link
                 href="/profile"

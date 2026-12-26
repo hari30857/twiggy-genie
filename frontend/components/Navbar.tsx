@@ -16,8 +16,8 @@ export function Navbar() {
     { href: "/profile", label: "Profile" },
   ];
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     router.push("/");
   };
 

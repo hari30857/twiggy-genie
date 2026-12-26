@@ -15,14 +15,16 @@ export function OrderPreviewModal({
   onClose: () => void;
   onPlaced: (orderId: string) => void;
 }) {
-  const { token, refreshCart } = useAuth();
+  const { isAuthenticated, profile, refreshCart } = useAuth();
+  const hasExactCoords =
+    profile?.address_lat != null && profile?.address_lng != null;
   const router = useRouter();
   const [step, setStep] = useState<"first" | "second">("first");
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleConfirm = async () => {
-    if (!token) return;
+    if (!isAuthenticated) return;
     setError(null);
 
     if (preview.requires_high_value_confirm && step === "first") {
@@ -33,7 +35,6 @@ export function OrderPreviewModal({
     setPlacing(true);
     try {
       const order = await api.placeOrder(
-        token,
         preview.confirmation_id,
         preview.requires_high_value_confirm && step === "second"
       );
@@ -61,7 +62,7 @@ export function OrderPreviewModal({
             </h2>
             <p className="text-xs text-stone-500">
               {preview.restaurant.name} • {preview.restaurant.city} • ETA ~
-              {preview.eta_minutes} mins
+              {preview.eta_minutes} mins{hasExactCoords ? "" : " (approx.)"}
             </p>
           </div>
           <button

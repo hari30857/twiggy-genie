@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend Tests (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      ENVIRONMENT: development
+      DATABASE_URL: sqlite:///./ci_test.db
+      JWT_SECRET_KEY: ci-only-ephemeral-secret-key-not-for-production
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      MCP_SERVER_URL: http://127.0.0.1:8000/mcp
+      MCP_PUBLIC_URL: http://127.0.0.1:8000/mcp
+      MCP_ISSUER_URL: http://127.0.0.1:8000
+      ENABLE_EVAL_ENDPOINT: "false"
+      LLM_PROVIDER: ollama
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Run pytest suite
+        run: pytest -q
+
+  frontend:
+    name: Frontend Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      API_ORIGIN: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run ESLint
+        run: npm run lint
+      - name: Run TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Build production bundle
+        run: npm run build

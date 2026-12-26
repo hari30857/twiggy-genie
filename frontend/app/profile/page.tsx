@@ -5,9 +5,10 @@ import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
-  GoogleAddressPicker,
+  ManualAddressForm,
   isStructuredAddressComplete,
-} from "@/components/GoogleAddressPicker";
+  updateFormattedAddressCity,
+} from "@/components/ManualAddressForm";
 import {
   SUPPORTED_ALLERGENS,
   SUPPORTED_CITIES,
@@ -17,11 +18,9 @@ import {
 } from "@/lib/types";
 
 function ProfileForm({
-  token,
   profile,
   onSaved,
 }: {
-  token: string;
   profile: UserProfile;
   onSaved: () => Promise<void>;
 }) {
@@ -35,6 +34,7 @@ function ProfileForm({
     address_lat: profile.address_lat ?? null,
     address_lng: profile.address_lng ?? null,
     google_place_id: profile.google_place_id || null,
+    city: profile.city,
   });
   const [diet, setDiet] = useState<DietType>(profile.diet);
   const [allergens, setAllergens] = useState<string[]>(profile.allergens || []);
@@ -47,6 +47,16 @@ function ProfileForm({
     setAllergens((prev) =>
       prev.includes(item) ? prev.filter((a) => a !== item) : [...prev, item]
     );
+  };
+
+  const handleCityChange = (nextCity: string) => {
+    const prevCity = city;
+    setCity(nextCity);
+    setAddressData((prev) => ({
+      ...prev,
+      city: nextCity,
+      address: updateFormattedAddressCity(prev.address, prevCity, nextCity),
+    }));
   };
 
   const handleAddressChange = (next: StructuredAddress) => {
@@ -65,7 +75,7 @@ function ProfileForm({
     setError(null);
     setSaving(true);
     try {
-      await api.updateProfile(token, {
+      await api.updateProfile({
         city,
         address: addressData.address,
         address_street: addressData.address_street,
@@ -80,11 +90,14 @@ function ProfileForm({
         budget: Number(budget),
       });
       await onSaved();
-      const addrCheck = isStructuredAddressComplete(addressData);
+      const addrCheck = isStructuredAddressComplete({
+        ...addressData,
+        city,
+      });
       setMessage(
         addrCheck.valid
-          ? "Profile and complete delivery address saved! You can return to your cart to preview and confirm your order."
-          : "Preferences saved! Please select a complete delivery address with PIN code from autocomplete before placing orders."
+          ? "Profile and delivery address saved! You can return to your cart to preview and place your order."
+          : `Preferences saved! To place orders, please complete: ${addrCheck.missing.join(", ")}.`
       );
     } catch (err) {
       setError(
@@ -131,7 +144,7 @@ function ProfileForm({
             </label>
             <select
               value={city}
-              onChange={(e) => setCity(e.target.value)}
+              onChange={(e) => handleCityChange(e.target.value)}
               className="w-full rounded-xl border border-stone-300 px-3 py-2.5 text-sm bg-white"
             >
               {SUPPORTED_CITIES.map((c) => (
@@ -172,7 +185,9 @@ function ProfileForm({
           />
         </div>
 
-        <GoogleAddressPicker
+        <ManualAddressForm
+          initialName={profile.name}
+          city={city}
           value={addressData}
           onChange={handleAddressChange}
         />
@@ -215,7 +230,7 @@ function ProfileForm({
 }
 
 export default function ProfilePage() {
-  const { token, profile, loading, refreshProfile, refreshCart } = useAuth();
+  const { profile, loading, refreshProfile, refreshCart } = useAuth();
 
   if (loading) {
     return (
@@ -223,7 +238,7 @@ export default function ProfilePage() {
     );
   }
 
-  if (!profile || !token) {
+  if (!profile) {
     return (
       <div className="card-surface p-10 text-center space-y-3 max-w-md mx-auto mt-8">
         <h1 className="text-lg font-bold text-stone-900">Log in to edit profile</h1>
@@ -240,7 +255,6 @@ export default function ProfilePage() {
   return (
     <ProfileForm
       key={profile.user_id + profile.diet + profile.city}
-      token={token}
       profile={profile}
       onSaved={async () => {
         await Promise.all([refreshProfile(), refreshCart()]);

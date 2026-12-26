@@ -6,20 +6,36 @@ import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
+  ManualAddressForm,
+  updateFormattedAddressCity,
+} from "@/components/ManualAddressForm";
+import {
   SUPPORTED_ALLERGENS,
   SUPPORTED_CITIES,
   type DietType,
+  type StructuredAddress,
 } from "@/lib/types";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
-  const { loginWithToken } = useAuth();
+  const { refreshSession } = useAuth();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [city, setCity] = useState<string>("Bengaluru");
-  const [address, setAddress] = useState("");
+  const [showAddress, setShowAddress] = useState(false);
+  const [addressData, setAddressData] = useState<StructuredAddress>({
+    address: null,
+    address_street: null,
+    address_locality: null,
+    address_state: null,
+    address_pincode: null,
+    address_lat: null,
+    address_lng: null,
+    google_place_id: null,
+    city: "Bengaluru",
+  });
   const [diet, setDiet] = useState<DietType>("veg");
   const [allergens, setAllergens] = useState<string[]>([]);
   const [budget, setBudget] = useState(500);
@@ -30,6 +46,16 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setAllergens((prev) =>
       prev.includes(item) ? prev.filter((a) => a !== item) : [...prev, item]
     );
+  };
+
+  const handleCityChange = (nextCity: string) => {
+    const prevCity = city;
+    setCity(nextCity);
+    setAddressData((prev) => ({
+      ...prev,
+      city: nextCity,
+      address: updateFormattedAddressCity(prev.address, prevCity, nextCity),
+    }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -45,15 +71,22 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           password,
           profile: {
             city,
-            address: address.trim() || null,
+            address: showAddress ? addressData.address : null,
+            address_street: showAddress ? addressData.address_street : null,
+            address_locality: showAddress ? addressData.address_locality : null,
+            address_state: showAddress ? addressData.address_state : null,
+            address_pincode: showAddress ? addressData.address_pincode : null,
+            address_lat: null,
+            address_lng: null,
+            google_place_id: null,
             diet,
             allergens,
             budget: Number(budget),
           },
         });
       }
-      const { token } = await api.login(email.trim(), password);
-      await loginWithToken(token);
+      await api.login(email.trim(), password);
+      await refreshSession();
       router.push("/");
     } catch (err) {
       setError(
@@ -141,7 +174,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
                 </label>
                 <select
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
+                  onChange={(e) => handleCityChange(e.target.value)}
                   className="w-full rounded-xl border border-stone-300 px-3 py-2.5 text-sm bg-white focus:border-orange-500 focus:outline-none"
                 >
                   {SUPPORTED_CITIES.map((c) => (
@@ -184,17 +217,27 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               />
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1">
-                Delivery address (optional)
-              </label>
-              <input
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="12th Main, Indiranagar"
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none"
-              />
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowAddress((prev) => !prev)}
+                className="w-full flex items-center justify-between rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-left text-sm font-medium text-stone-700 hover:bg-stone-100 transition"
+                aria-expanded={showAddress}
+              >
+                <span>Delivery address (optional)</span>
+                <span className="text-xs text-orange-600 font-semibold">
+                  {showAddress ? "Hide" : "Add address"}
+                </span>
+              </button>
+
+              {showAddress && (
+                <ManualAddressForm
+                  initialName={name}
+                  city={city}
+                  value={addressData}
+                  onChange={setAddressData}
+                />
+              )}
             </div>
 
             <div>

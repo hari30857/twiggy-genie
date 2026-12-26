@@ -14,12 +14,16 @@ from app.services.order_service import (
     preview_order,
     track_order,
 )
+from app.services.rate_limit import rate_limit_by_user
 from app.services.security import get_current_user
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
 
-@router.post("/preview")
+@router.post(
+    "/preview",
+    dependencies=[Depends(rate_limit_by_user("orders_preview", limit=15, window_seconds=60))],
+)
 def preview(
     data: PreviewOrderRequest | None = None,
     user=Depends(get_current_user),
@@ -35,7 +39,11 @@ def preview(
     return result
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_by_user("orders_create", limit=10, window_seconds=60))],
+)
 def create_order(
     data: PlaceOrderRequest,
     user=Depends(get_current_user),
@@ -82,7 +90,10 @@ def get_order(
     return result
 
 
-@router.post("/{order_id}/cancel")
+@router.post(
+    "/{order_id}/cancel",
+    dependencies=[Depends(rate_limit_by_user("orders_cancel", limit=10, window_seconds=60))],
+)
 def cancel(
     order_id: str,
     data: CancelOrderRequest | None = None,

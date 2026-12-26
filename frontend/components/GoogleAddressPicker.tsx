@@ -65,7 +65,59 @@ declare global {
     google?: {
       maps?: MapsApi;
     };
+    gm_authFailure?: () => void;
   }
+}
+
+function formatGoogleMapsError(
+  err: unknown,
+  context: "load" | "autocomplete" | "details"
+): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+      ? err
+      : "";
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes("not activated") ||
+    lower.includes("places_api") ||
+    lower.includes("places api") ||
+    lower.includes("permission_denied") ||
+    lower.includes("request_denied")
+  ) {
+    return "Google Places API (New) denied the request. In Google Cloud Console, enable both 'Maps JavaScript API' and 'Places API (New)', verify billing is enabled, and check API key restrictions.";
+  }
+  if (lower.includes("referer") || lower.includes("referrer")) {
+    return "This site's origin is blocked by Google Maps API key HTTP referrer restrictions. Add your local (http://localhost:3000/*) and deployed Vercel origins in Google Cloud Console.";
+  }
+  if (lower.includes("invalidkey") || lower.includes("invalid key") || lower.includes("api_key_invalid")) {
+    return "The configured NEXT_PUBLIC_GOOGLE_MAPS_API_KEY was rejected as invalid by Google Maps. Check the key value and restart/rebuild Next.js.";
+  }
+  if (lower.includes("billing")) {
+    return "Google Maps billing is not enabled for this API key's Google Cloud project.";
+  }
+  if (lower.includes("quota") || lower.includes("over_query_limit") || lower.includes("resource_exhausted")) {
+    return "Google Maps / Places API quota limit reached. Try again later or check your Google Cloud quota settings.";
+  }
+  if (raw.trim()) {
+    const label =
+      context === "autocomplete"
+        ? "Google Places autocomplete failed"
+        : context === "details"
+        ? "Could not load selected place details"
+        : "Google Maps failed to initialize";
+    return `${label}: ${raw.trim()}`;
+  }
+  if (context === "autocomplete") {
+    return "Google Places autocomplete failed. Verify 'Places API (New)' is enabled, billing is active, and HTTP referrer restrictions allow this origin.";
+  }
+  if (context === "details") {
+    return "Could not fetch place details from Google Places. Please try selecting another suggestion.";
+  }
+  return "Failed to initialize Google Maps JavaScript API.";
 }
 
 let mapsScriptPromise: Promise<void> | null = null;
@@ -209,8 +261,14 @@ export function GoogleAddressPicker({
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [suggestionError, setSuggestionError] = useState<string | null>(null);
+  const [hasSearched, setHasSearched] = useState(false);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapsLibRef = useRef<{
+    Map?: MapsApi["Map"];
+    Marker?: MapsApi["Marker"];
+  } | null>(null);
   const mapInstanceRef = useRef<{
     setCenter: (pos: { lat: number; lng: number }) => void;
     setZoom: (z: number) => void;
@@ -230,19 +288,62 @@ export function GoogleAddressPicker({
   useEffect(() => {
     if (!apiKey) return;
     let active = true;
+    const prevAuthFailure = window.gm_authFailure;
+
+    window.gm_authFailure = () => {
+      if (active) {
+        setReady(false);
+        setSuggestions([]);
+        setLoadError(
+          "Google Maps authentication failed (gm_authFailure). Check NEXT_PUBLIC_GOOGLE_MAPS_API_KEY, billing, HTTP referrer restrictions (e.g. http://localhost:3000/*), and that both 'Maps JavaScript API' and 'Places API (New)' are enabled."
+        );
+      }
+      if (typeof prevAuthFailure === "function") {
+        prevAuthFailure();
+      }
+    };
 
     loadGoogleMapsScript(apiKey)
       .then(async () => {
         if (!active || !window.google?.maps) return;
         const maps = window.google.maps;
+
         if (maps.importLibrary) {
-          const placesLib = (await maps.importLibrary("places")) as {
-            AutocompleteSuggestion?: typeof autocompleteApiRef.current;
+          const [mapsLib, placesLib] = await Promise.all([
+            maps.importLibrary("maps") as Promise<{
+              Map?: MapsApi["Map"];
+              Marker?: MapsApi["Marker"];
+            }>,
+            maps.importLibrary("places") as Promise<{
+              AutocompleteSuggestion?: typeof autocompleteApiRef.current;
+            }>,
+          ]);
+          mapsLibRef.current = {
+            Map: mapsLib.Map || maps.Map,
+            Marker: mapsLib.Marker || maps.Marker,
           };
-          autocompleteApiRef.current = placesLib.AutocompleteSuggestion || null;
-        } else if (maps.places?.AutocompleteSuggestion) {
-          autocompleteApiRef.current = maps.places.AutocompleteSuggestion;
+          autocompleteApiRef.current =
+            placesLib.AutocompleteSuggestion ||
+            maps.places?.AutocompleteSuggestion ||
+            null;
+        } else {
+          mapsLibRef.current = {
+            Map: maps.Map,
+            Marker: maps.Marker,
+          };
+          autocompleteApiRef.current =
+            maps.places?.AutocompleteSuggestion || null;
         }
+
+        if (!autocompleteApiRef.current) {
+          if (active) {
+            setLoadError(
+              "Google Places AutocompleteSuggestion is unavailable. Ensure 'Places API (New)' is enabled in Google Cloud Console for this API key."
+            );
+          }
+          return;
+        }
+
         if (active) {
           setReady(true);
           setLoadError(null);
@@ -250,16 +351,13 @@ export function GoogleAddressPicker({
       })
       .catch((err: unknown) => {
         if (active) {
-          setLoadError(
-            err instanceof Error
-              ? err.message
-              : "Failed to initialize Google Places Autocomplete."
-          );
+          setLoadError(formatGoogleMapsError(err, "load"));
         }
       });
 
     return () => {
       active = false;
+      window.gm_authFailure = prevAuthFailure;
     };
   }, [apiKey]);
 
@@ -274,18 +372,23 @@ export function GoogleAddressPicker({
       return;
     }
 
+    const MapCtor = mapsLibRef.current?.Map || window.google.maps.Map;
+    const MarkerCtor = mapsLibRef.current?.Marker || window.google.maps.Marker;
+    if (!MapCtor || !MarkerCtor) {
+      return;
+    }
+
     const position = { lat: value.address_lat, lng: value.address_lng };
-    const maps = window.google.maps;
 
     if (!mapInstanceRef.current) {
-      const map = new maps.Map(mapContainerRef.current, {
+      const map = new MapCtor(mapContainerRef.current, {
         center: position,
         zoom: 16,
         mapTypeControl: false,
         streetViewControl: false,
         fullscreenControl: false,
       });
-      const marker = new maps.Marker({
+      const marker = new MarkerCtor({
         position,
         map,
         title: value.address || "Selected delivery address",
@@ -309,6 +412,7 @@ export function GoogleAddressPicker({
     let cancelled = false;
     const timer = setTimeout(async () => {
       setLoadingSuggestions(true);
+      setSuggestionError(null);
       try {
         const res =
           await autocompleteApiRef.current!.fetchAutocompleteSuggestions({
@@ -320,10 +424,13 @@ export function GoogleAddressPicker({
             .map((s) => s.placePrediction)
             .filter((p): p is PlacePrediction => Boolean(p));
           setSuggestions(preds);
+          setHasSearched(true);
         }
-      } catch {
+      } catch (err: unknown) {
         if (!cancelled) {
           setSuggestions([]);
+          setHasSearched(true);
+          setSuggestionError(formatGoogleMapsError(err, "autocomplete"));
         }
       } finally {
         if (!cancelled) {
@@ -342,6 +449,7 @@ export function GoogleAddressPicker({
     setSelecting(true);
     setOpen(false);
     setLoadError(null);
+    setSuggestionError(null);
     try {
       const placeObj = prediction.toPlace();
       const { place } = await placeObj.fetchFields({
@@ -357,6 +465,7 @@ export function GoogleAddressPicker({
 
       setQuery(formatted);
       setSuggestions([]);
+      setHasSearched(false);
       onChange({
         address: formatted || null,
         address_street: extracted.street,
@@ -368,10 +477,8 @@ export function GoogleAddressPicker({
         google_place_id: place.id || prediction.placeId || null,
         city: extracted.city || undefined,
       });
-    } catch {
-      setLoadError(
-        "Could not fetch place details. Please try selecting another suggestion."
-      );
+    } catch (err: unknown) {
+      setLoadError(formatGoogleMapsError(err, "details"));
     } finally {
       setSelecting(false);
     }
@@ -381,6 +488,8 @@ export function GoogleAddressPicker({
     setQuery("");
     setSuggestions([]);
     setOpen(false);
+    setSuggestionError(null);
+    setHasSearched(false);
     mapInstanceRef.current = null;
     markerInstanceRef.current = null;
     onChange({
@@ -439,8 +548,10 @@ export function GoogleAddressPicker({
             const nextVal = e.target.value;
             setQuery(nextVal);
             setOpen(true);
+            setSuggestionError(null);
             if (nextVal.trim().length < 3) {
               setSuggestions([]);
+              setHasSearched(false);
             }
             // If the user edits the text manually without selecting a suggestion,
             // invalidate the previously verified coordinates & Place ID so backend
@@ -469,6 +580,28 @@ export function GoogleAddressPicker({
             {selecting ? "Loading place..." : "Searching..."}
           </div>
         )}
+
+        {suggestionError && (
+          <div
+            role="alert"
+            className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+          >
+            {suggestionError}
+          </div>
+        )}
+
+        {open &&
+          !loadingSuggestions &&
+          !selecting &&
+          !suggestionError &&
+          hasSearched &&
+          query.trim().length >= 3 &&
+          suggestions.length === 0 && (
+            <div className="mt-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-600">
+              No matching Google Places suggestions found. Try a street name,
+              landmark, or 6-digit PIN code.
+            </div>
+          )}
 
         {open && suggestions.length > 0 && (
           <ul className="absolute z-20 mt-1 w-full rounded-xl border border-stone-200 bg-white shadow-lg max-h-60 overflow-y-auto divide-y divide-stone-100">
