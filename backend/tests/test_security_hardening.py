@@ -164,3 +164,34 @@ def test_signup_rejects_out_of_range_optional_coordinates(client):
         },
     )
     assert r.status_code == 422
+
+
+def test_frontend_browser_code_uses_same_origin_proxy_only():
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    frontend_dir = repo_root / "frontend"
+
+    api_client = (frontend_dir / "lib" / "api.ts").read_text(encoding="utf-8")
+    assert 'const API_BASE = "/api/proxy";' in api_client
+    assert "NEXT_PUBLIC_API_BASE_URL" not in api_client
+    assert "onrender.com" not in api_client
+    assert 'credentials: "include"' in api_client
+
+    proxy_route = (
+        frontend_dir / "app" / "api" / "proxy" / "[...path]" / "route.ts"
+    ).read_text(encoding="utf-8")
+    assert "process.env.API_ORIGIN" in proxy_route
+    assert "NEXT_PUBLIC_API_ORIGIN" not in proxy_route
+    assert "NEXT_PUBLIC_API_BASE_URL" not in proxy_route
+
+    for subdir in ("app", "components", "lib"):
+        for file_path in (frontend_dir / subdir).rglob("*"):
+            if not file_path.is_file() or file_path.suffix not in (".ts", ".tsx", ".js", ".jsx"):
+                continue
+            content = file_path.read_text(encoding="utf-8")
+            assert "onrender.com" not in content, f"Direct Render URL found in {file_path}"
+            assert "NEXT_PUBLIC_API_BASE_URL" not in content, (
+                f"NEXT_PUBLIC_API_BASE_URL found in {file_path}"
+            )
+
